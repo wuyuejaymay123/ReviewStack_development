@@ -1,0 +1,497 @@
+"use client";
+
+import { use, useMemo, useState } from "react";
+import Link from "next/link";
+import { useAction, useMutation, useQuery } from "convex/react";
+import { AppShell } from "@/components/AppShell";
+import { api } from "@convex/_generated/api";
+import { Id } from "@convex/_generated/dataModel";
+import { useI18n } from "@/lib/i18n/I18nProvider";
+import type { CandidateRow } from "@/lib/uiTypes";
+
+type Tab = "rubric" | "candidates" | "upload";
+
+type Criterion = {
+  id: string;
+  name: string;
+  description: string;
+  weight: number;
+  mustHave: boolean;
+  anchors: string[];
+};
+
+export default function JobDetailPage({
+  params,
+}: {
+  params: Promise<{ jobId: string }>;
+}) {
+  const { t } = useI18n();
+  const { jobId } = use(params);
+  const jobPostingId = jobId as Id<"jobPostings">;
+  const data = useQuery(api.jobs.get, { jobPostingId });
+  const candidates = useQuery(api.screening.listByJob, { jobPostingId }) as
+    | CandidateRow[]
+    | undefined;
+  const updateCriterion = useMutation(api.jobs.updateDraftCriterion);
+  const confirmRubric = useMutation(api.jobs.confirmRubric);
+  const setStatus = useMutation(api.jobs.setStatus);
+  const generateRubric = useAction(api.rubricActions.generateForJob);
+  const generateUploadUrl = useMutation(api.screening.generateUploadUrl);
+  const startBatch = useMutation(api.screening.startBatch);
+  const setHumanReview = useMutation(api.screening.setHumanReview);
+  const csvExport = useQuery(api.exports.exportJobCsv, { jobPostingId });
+
+  const [tab, setTab] = useState<Tab>("rubric");
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const detail = useQuery(
+    api.screening.getCandidate,
+    selected ? { resumeFileId: selected as Id<"resumeFiles"> } : "skip",
+  );
+
+  const rubric = data?.confirmedRubric ?? data?.draftRubric;
+  const isDraft = Boolean(data?.draftRubric && !data.confirmedRubric);
+  const weightSum =
+    rubric?.criteria.reduce((s: number, c: Criterion) => s + c.weight, 0) ?? 0;
+  const confirmed = Boolean(data?.confirmedRubric);
+
+  const clientRequestId = useMemo(
+    () =>
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `batch_${Date.now()}`,
+    // regenerate each mount of upload session — fine for now
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [jobId, uploading],
+  );
+
+  async function onConfirm() {
+    if (!data?.draftRubric) return;
+    setError(null);
+    try {
+      await confirmRubric({ rubricId: data.draftRubric._id });
+      setMessage(t("job.confirmedMsg"));
+      setTab("upload");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("job.confirmFail"));
+    }
+  }
+
+  async function onRegenerate() {
+    setError(null);
+    setMessage(t("job.regenMsg"));
+    const result = await generateRubric({ jobPostingId });
+    if (result.ok) setMessage(t("job.regenDone"));
+    else setError(result.error ?? t("job.regenFail"));
+  }
+
+  async function onUpload(files: FileList | null) {
+    if (!files?.length) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const uploaded: Array<{
+        storageId: Id<"_storage">;
+        fileName: string;
+      }> = [];
+      for (const file of Array.from(files).slice(0, 100)) {
+        const postUrl = await generateUploadUrl({});
+        const result = await fetch(postUrl, {
+          method: "POST",
+          headers: { "Content-Type": file.type || "application/octet-stream" },
+          body: file,
+        });
+        if (!result.ok) throw new Error(`Upload failed for ${file.name}`);
+        const json = (await result.json()) as { storageId: Id<"_storage"> };
+        uploaded.push({ storageId: json.storageId, fileName: file.name });
+      }
+      await startBatch({
+        jobPostingId,
+        clientRequestId,
+        files: uploaded,
+      });
+      setMessage(t("job.started", { n: uploaded.length }));
+      setTab("candidates");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("job.uploadFail"));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  return (
+    <AppShell
+      title={data?.job.title ?? "Job"}
+      subtitle={t("job.subtitle")}
+      actions={
+        data ? (
+          <>
+            <button
+              type="button"
+              disabled={!csvExport?.csv}
+              onClick={() => {
+                if (!csvExport) return;
+                const blob = new Blob([csvExport.csv], {
+                  type: "text/csv;charset=utf-8",
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = csvExport.fileName;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium text-ink disabled:opacity-50"
+            >
+              {t("job.downloadCsv")}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void setStatus({
+                  jobPostingId: data.job._id,
+                  status: data.job.status === "active" ? "archived" : "active",
+                })
+              }
+              className="rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium text-ink"
+            >
+              {data.job.status === "active"
+                ? t("job.archive")
+                : t("job.unarchive")}
+            </button>
+          </>
+        ) : null
+      }
+    >
+      {!data ? (
+        <p className="text-sm text-ink-secondary">{t("job.loading")}</p>
+      ) : (
+        <div className="space-y-6">
+          <nav className="flex gap-4 text-sm font-medium">
+            {(
+              [
+                ["rubric", t("job.rubric")],
+                ["upload", t("job.upload")],
+                ["candidates", t("job.candidates")],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={tab === id ? "text-teal" : "text-ink-muted"}
+              >
+                {label}
+              </button>
+            ))}
+            <Link href="/app/jobs" className="text-ink-secondary">
+              {t("job.allJobs")}
+            </Link>
+          </nav>
+
+          {error ? <p className="text-sm text-danger">{error}</p> : null}
+          {message ? <p className="text-sm text-teal">{message}</p> : null}
+
+          {tab === "rubric" ? (
+            <div className="space-y-6">
+              <section className="rounded-lg border border-border bg-surface p-5">
+                <h2 className="text-base font-semibold text-ink">
+                  {t("job.jd")}
+                </h2>
+                <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-canvas p-3 text-xs leading-relaxed text-ink-secondary">
+                  {data.jd?.rawText}
+                </pre>
+              </section>
+
+              <section className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-ink">
+                      {t("job.scoringRubric")}
+                    </h2>
+                    <p className="text-xs text-ink-secondary">
+                      {data.draftRubric?.generationStatus === "pending"
+                        ? t("jobsNew.generating")
+                        : isDraft
+                          ? t("job.draftEdit")
+                          : t("job.confirmed")}
+                      {" · "}
+                      {t("job.weights", { n: Math.round(weightSum) })}
+                    </p>
+                    {data.draftRubric?.warnings?.length ? (
+                      <p className="mt-1 text-xs text-warning">
+                        {data.draftRubric.warnings.join(" · ")}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex gap-2">
+                    {isDraft ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void onRegenerate()}
+                          className="rounded-md border border-border px-3 py-2 text-sm font-medium text-ink"
+                        >
+                          {t("job.regen")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onConfirm()}
+                          className="rounded-md bg-teal px-4 py-2 text-sm font-medium text-white hover:bg-teal-hover"
+                        >
+                          {t("job.confirm")}
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+
+                <ul className="space-y-3">
+                  {rubric?.criteria.map((c: Criterion) => (
+                    <li
+                      key={c.id}
+                      className="rounded-lg border border-border bg-surface p-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        {isDraft && data.draftRubric ? (
+                          <input
+                            className="min-w-[12rem] flex-1 rounded border border-border bg-canvas px-2 py-1 text-sm font-medium text-ink"
+                            defaultValue={c.name}
+                            onBlur={(e) =>
+                              void updateCriterion({
+                                rubricId: data.draftRubric!._id,
+                                criterionId: c.id,
+                                name: e.target.value,
+                              })
+                            }
+                          />
+                        ) : (
+                          <div className="text-sm font-medium text-ink">
+                            {c.name}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2 text-xs text-ink-secondary">
+                          {c.mustHave ? (
+                            <span className="rounded bg-teal-soft px-2 py-0.5 font-medium text-teal">
+                              {t("job.mustHave")}
+                            </span>
+                          ) : null}
+                          {isDraft && data.draftRubric ? (
+                            <label className="flex items-center gap-1">
+                              {t("job.weight")}
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                defaultValue={c.weight}
+                                className="w-16 rounded border border-border bg-canvas px-2 py-1 text-ink"
+                                onBlur={(e) =>
+                                  void updateCriterion({
+                                    rubricId: data.draftRubric!._id,
+                                    criterionId: c.id,
+                                    weight: Number(e.target.value),
+                                  })
+                                }
+                              />
+                            </label>
+                          ) : (
+                            <span>{c.weight}%</span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="mt-2 text-sm text-ink-secondary">
+                        {c.description}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            </div>
+          ) : null}
+
+          {tab === "upload" ? (
+            <section className="rounded-lg border border-border bg-surface p-6">
+              {!confirmed ? (
+                <p className="text-sm text-ink-secondary">
+                  {t("job.confirmFirst")}
+                </p>
+              ) : (
+                <>
+                  <h2 className="text-base font-semibold text-ink">
+                    {t("job.uploadTitle")}
+                  </h2>
+                  <p className="mt-1 text-sm text-ink-secondary">
+                    {t("job.uploadHint")}
+                  </p>
+                  <label className="mt-5 flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-border bg-canvas px-6 py-12">
+                    <span className="text-sm font-medium text-ink">
+                      {uploading ? t("job.uploading") : t("job.drop")}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                      multiple
+                      disabled={uploading}
+                      className="mt-3 text-sm"
+                      onChange={(e) => void onUpload(e.target.files)}
+                    />
+                  </label>
+                </>
+              )}
+            </section>
+          ) : null}
+
+          {tab === "candidates" ? (
+            <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
+              <section className="overflow-hidden rounded-lg border border-border bg-surface">
+                <div className="grid grid-cols-12 gap-2 bg-subtle px-4 py-2 text-[11px] font-medium text-ink-muted">
+                  <div className="col-span-4">{t("job.colFile")}</div>
+                  <div className="col-span-2">{t("job.colStatus")}</div>
+                  <div className="col-span-2">{t("job.colScore")}</div>
+                  <div className="col-span-4">{t("job.colReview")}</div>
+                </div>
+                {!candidates?.length ? (
+                  <div className="px-4 py-8 text-sm text-ink-secondary">
+                    {t("job.noResumes")}
+                  </div>
+                ) : (
+                  candidates.map((row: CandidateRow) => (
+                    <button
+                      key={row._id}
+                      type="button"
+                      onClick={() => setSelected(row._id)}
+                      className={`grid w-full grid-cols-12 gap-2 border-t border-border px-4 py-3 text-left text-sm hover:bg-canvas/80 ${
+                        selected === row._id ? "bg-teal-soft/40" : ""
+                      }`}
+                    >
+                      <div className="col-span-4 truncate font-medium text-ink">
+                        {row.fileName}
+                      </div>
+                      <div className="col-span-2 text-ink-secondary">
+                        {row.status}
+                      </div>
+                      <div className="col-span-2 tabular-nums text-ink">
+                        {row.totalScore ?? "—"}
+                      </div>
+                      <div className="col-span-4">
+                        <select
+                          className="w-full rounded border border-border bg-canvas px-2 py-1 text-xs"
+                          value={row.humanReview}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) =>
+                            void setHumanReview({
+                              resumeFileId: row._id as Id<"resumeFiles">,
+                              status: e.target.value as
+                                | "unreviewed"
+                                | "needs_further_review"
+                                | "advance"
+                                | "do_not_proceed",
+                            })
+                          }
+                        >
+                          <option value="unreviewed">
+                            {t("review.unreviewed")}
+                          </option>
+                          <option value="needs_further_review">
+                            {t("review.needs_further_review")}
+                          </option>
+                          <option value="advance">{t("review.advance")}</option>
+                          <option value="do_not_proceed">
+                            {t("review.do_not_proceed")}
+                          </option>
+                        </select>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </section>
+
+              <aside className="rounded-lg border border-border bg-surface p-4">
+                {!detail ? (
+                  <p className="text-sm text-ink-secondary">
+                    {t("job.selectCandidate")}
+                  </p>
+                ) : (
+                  <div className="space-y-3 text-sm">
+                    <h3 className="font-semibold text-ink">
+                      {detail.resume.fileName}
+                    </h3>
+                    {detail.result ? (
+                      <>
+                        <div className="text-2xl font-semibold tabular-nums text-ink">
+                          {detail.result.totalScore}
+                        </div>
+                        <p className="text-xs text-ink-muted">
+                          {t("job.evidence", {
+                            n: detail.result.evidenceCoverage,
+                          })}
+                        </p>
+                        <ul className="space-y-3">
+                          {detail.result.criteria.map(
+                            (c: {
+                              criterionId: string;
+                              rating: number;
+                              rationale: string;
+                              quotes: string[];
+                            }) => {
+                            const meta = detail.rubric?.criteria.find(
+                              (x: Criterion) => x.id === c.criterionId,
+                            );
+                            return (
+                              <li
+                                key={c.criterionId}
+                                className="rounded border border-border p-2"
+                              >
+                                <div className="flex justify-between gap-2">
+                                  <span className="font-medium text-ink">
+                                    {meta?.name ?? c.criterionId}
+                                  </span>
+                                  <span className="tabular-nums">
+                                    {c.rating}/4
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-xs text-ink-secondary">
+                                  {c.rationale}
+                                </p>
+                                {c.quotes.map((q: string) => (
+                                  <blockquote
+                                    key={q}
+                                    className="mt-1 border-l-2 border-teal pl-2 text-xs text-ink-secondary"
+                                  >
+                                    “{q}”
+                                  </blockquote>
+                                ))}
+                              </li>
+                            );
+                          },
+                          )}
+                        </ul>
+                      </>
+                    ) : (
+                      <p className="text-ink-secondary">
+                        {detail.resume.errorMessage ??
+                          `Status: ${detail.resume.status}`}
+                      </p>
+                    )}
+                    {detail.fileUrl ? (
+                      <a
+                        href={detail.fileUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs font-medium text-teal"
+                      >
+                        {t("job.openFile")}
+                      </a>
+                    ) : null}
+                  </div>
+                )}
+              </aside>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </AppShell>
+  );
+}
