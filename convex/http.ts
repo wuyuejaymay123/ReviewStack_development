@@ -1,14 +1,14 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { verifyPaddleSignature } from "./lib/paddleSignature";
 
 const http = httpRouter();
 
 /**
  * Paddle Billing webhook.
- * Configure endpoint: https://<deployment>.convex.site/paddle/webhook
- * Set PADDLE_WEBHOOK_SECRET in Convex env. Signature verification is best-effort
- * until live keys are present — events without secret are rejected.
+ * Configure: https://<deployment>.convex.site/paddle/webhook
+ * Requires PADDLE_WEBHOOK_SECRET. Verifies paddle-signature HMAC.
  */
 http.route({
   path: "/paddle/webhook",
@@ -20,14 +20,17 @@ http.route({
     }
 
     const raw = await req.text();
-    // Paddle uses ts + h1 signature headers (Billing). We accept presence of secret
-    // and parse JSON; tighten HMAC verification when going Live.
     const signature = req.headers.get("paddle-signature");
     if (!signature) {
       return new Response("Missing signature", { status: 401 });
     }
+    const ok = await verifyPaddleSignature(raw, signature, secret);
+    if (!ok) {
+      return new Response("Invalid signature", { status: 401 });
+    }
 
     let event: {
+      event_id?: string;
       event_type?: string;
       data?: Record<string, unknown>;
     };
@@ -37,14 +40,26 @@ http.route({
       return new Response("Invalid JSON", { status: 400 });
     }
 
+    const eventId = String(event.event_id ?? "");
     const type = event.event_type ?? "";
     const data = event.data ?? {};
+
+    if (!eventId) {
+      return new Response("Missing event_id", { status: 400 });
+    }
+
+    const firstTime = await ctx.runMutation(internal.billing.beginWebhookEvent, {
+      eventId,
+      eventType: type,
+    });
+    if (!firstTime) {
+      return new Response("ok", { status: 200 });
+    }
 
     try {
       if (
         type === "subscription.activated" ||
-        type === "subscription.created" ||
-        type === "subscription.updated"
+        type === "subscription.created"
       ) {
         const status = String(data.status ?? "");
         const id = String(data.id ?? "");
@@ -56,17 +71,31 @@ http.route({
           await ctx.runMutation(internal.billing.applySubscriptionActive, {
             paddleCustomerId: customerId,
             paddleSubscriptionId: id,
-            ...(customData.accountId
+            grantMonthly: true,
+            ...(customData.accountId &&
+            typeof customData.accountId === "string" &&
+            customData.accountId.length > 0
               ? { accountId: customData.accountId as never }
               : {}),
           });
-        } else if (status === "past_due") {
+        }
+      } else if (type === "subscription.updated") {
+        const status = String(data.status ?? "");
+        const id = String(data.id ?? "");
+        if (status === "past_due") {
           await ctx.runMutation(internal.billing.applyPastDue, {
             paddleSubscriptionId: id,
           });
         } else if (status === "canceled") {
           await ctx.runMutation(internal.billing.applyCanceled, {
             paddleSubscriptionId: id,
+          });
+        } else if (status === "active") {
+          // Status-only refresh — do NOT re-grant monthly Quota
+          await ctx.runMutation(internal.billing.applySubscriptionActive, {
+            paddleCustomerId: String(data.customer_id ?? ""),
+            paddleSubscriptionId: id,
+            grantMonthly: false,
           });
         }
       } else if (type === "subscription.canceled") {
@@ -83,12 +112,13 @@ http.route({
           quantity?: number;
         }>;
         const topupPrice = process.env.PADDLE_PRICE_TOPUP;
-        const isTopup = items.some((i) => i.price?.id === topupPrice);
-        if (isTopup && customerId) {
-          const qty = items.reduce((s, i) => s + (i.quantity ?? 1), 0);
+        const topupItems = items.filter((i) => i.price?.id === topupPrice);
+        if (topupItems.length > 0 && customerId) {
+          const qty = topupItems.reduce((s, i) => s + (i.quantity ?? 1), 0);
           await ctx.runMutation(internal.billing.applyTopup, {
             paddleCustomerId: customerId,
             quantityPacks: qty,
+            eventId,
           });
         }
       }

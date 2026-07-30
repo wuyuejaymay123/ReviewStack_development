@@ -9,4 +9,10 @@ crons.daily(
   internal.retention.sweepExpired,
 );
 
+crons.interval(
+  "sweep stale batches",
+  { minutes: 30 },
+  internal.screening.sweepStaleBatches,
+);
+
 export default crons;

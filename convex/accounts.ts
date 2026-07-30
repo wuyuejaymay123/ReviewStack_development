@@ -43,12 +43,13 @@ export const ensure = mutation({
       throw new Error("Unauthorized");
     }
 
-    const existing = await ctx.db
+    const existingUsers = await ctx.db
       .query("users")
       .withIndex("by_clerk_user", (q) => q.eq("clerkUserId", auth.subject))
-      .unique();
+      .collect();
 
-    if (existing) {
+    if (existingUsers.length > 0) {
+      const existing = existingUsers.sort((a, b) => a.createdAt - b.createdAt)[0];
       const account = await ctx.db.get(existing.accountId);
       if (!account) throw new Error("Account missing");
       return { userId: existing._id, accountId: account._id };
@@ -87,6 +88,29 @@ export const ensure = mutation({
       accountId,
       createdAt: now,
     });
+
+    // Race: another ensure may have inserted in parallel — keep oldest only
+    const allUsers = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_user", (q) => q.eq("clerkUserId", auth.subject))
+      .collect();
+    if (allUsers.length > 1) {
+      const keeper = allUsers.sort((a, b) => a.createdAt - b.createdAt)[0];
+      for (const u of allUsers) {
+        if (u._id === keeper._id) continue;
+        await ctx.db.delete(u._id);
+        const orphanAccount = await ctx.db.get(u.accountId);
+        if (orphanAccount) {
+          const ledger = await ctx.db
+            .query("quotaLedger")
+            .withIndex("by_account", (q) => q.eq("accountId", orphanAccount._id))
+            .collect();
+          for (const row of ledger) await ctx.db.delete(row._id);
+          await ctx.db.delete(orphanAccount._id);
+        }
+      }
+      return { userId: keeper._id, accountId: keeper.accountId };
+    }
 
     return { userId, accountId };
   },

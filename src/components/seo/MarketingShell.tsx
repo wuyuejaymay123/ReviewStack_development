@@ -37,7 +37,7 @@ export function MarketingShell({
           )}
           <div className="flex items-center gap-2">
             <SignedOut>
-              <SignInButton mode="modal">
+              <SignInButton mode="modal" forceRedirectUrl="/app">
                 <button
                   type="button"
                   className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium text-ink"
@@ -45,7 +45,7 @@ export function MarketingShell({
                   Sign in
                 </button>
               </SignInButton>
-              <SignInButton mode="modal">
+              <SignInButton mode="modal" forceRedirectUrl="/app">
                 <button
                   type="button"
                   className="rounded-md bg-teal px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-hover"

@@ -1,7 +1,14 @@
 import type { GenericMutationCtx } from "convex/server";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
+import {
+  allocateQuotaSources,
+  applyAllocation,
+  type QuotaSource,
+} from "./quotaAllocate";
 
 type MutationCtx = GenericMutationCtx<DataModel>;
+
+export type { QuotaSource };
 
 export function remainingAnalyses(account: Doc<"accounts">): number {
   if (account.subscriptionStatus === "trial") {
@@ -10,61 +17,41 @@ export function remainingAnalyses(account: Doc<"accounts">): number {
   return account.monthlyAnalysesRemaining + account.topupAnalysesRemaining;
 }
 
-/** Reserve analyses; prefers monthly then topup, or trial. */
+/**
+ * Reserve analyses; returns one source per unit (monthly preferred, then topup).
+ */
 export async function reserveAnalyses(
   ctx: MutationCtx,
   account: Doc<"accounts">,
   amount: number,
   batchId: Id<"batches">,
-): Promise<{ source: "trial" | "monthly" | "topup" }> {
-  if (amount <= 0) return { source: "monthly" };
+): Promise<{ sources: QuotaSource[] }> {
+  const sources = allocateQuotaSources(account, amount);
+  if (sources.length === 0) return { sources };
 
-  if (account.subscriptionStatus === "trial") {
-    if (account.trialAnalysesRemaining < amount) {
-      throw new Error("Insufficient trial analyses");
-    }
-    await ctx.db.patch(account._id, {
-      trialAnalysesRemaining: account.trialAnalysesRemaining - amount,
-    });
+  const next = applyAllocation(account, sources);
+  await ctx.db.patch(account._id, next);
+
+  // Ledger: one row per source group for readability
+  const counts: Record<QuotaSource, number> = {
+    trial: 0,
+    monthly: 0,
+    topup: 0,
+  };
+  for (const s of sources) counts[s] += 1;
+  for (const source of ["trial", "monthly", "topup"] as QuotaSource[]) {
+    if (counts[source] <= 0) continue;
     await ctx.db.insert("quotaLedger", {
       accountId: account._id,
       kind: "reserve",
-      amount,
-      source: "trial",
+      amount: counts[source],
+      source,
       batchId,
       createdAt: Date.now(),
     });
-    return { source: "trial" };
   }
 
-  const available =
-    account.monthlyAnalysesRemaining + account.topupAnalysesRemaining;
-  if (available < amount) {
-    throw new Error("Insufficient analyses remaining");
-  }
-
-  let left = amount;
-  let monthly = account.monthlyAnalysesRemaining;
-  let topup = account.topupAnalysesRemaining;
-  const fromMonthly = Math.min(monthly, left);
-  monthly -= fromMonthly;
-  left -= fromMonthly;
-  const fromTopup = left;
-  topup -= fromTopup;
-
-  await ctx.db.patch(account._id, {
-    monthlyAnalysesRemaining: monthly,
-    topupAnalysesRemaining: topup,
-  });
-  await ctx.db.insert("quotaLedger", {
-    accountId: account._id,
-    kind: "reserve",
-    amount,
-    source: fromTopup > 0 && fromMonthly === 0 ? "topup" : "monthly",
-    batchId,
-    createdAt: Date.now(),
-  });
-  return { source: fromMonthly > 0 ? "monthly" : "topup" };
+  return { sources };
 }
 
 export async function settleOneAnalysis(
@@ -72,7 +59,7 @@ export async function settleOneAnalysis(
   accountId: Id<"accounts">,
   batchId: Id<"batches">,
   resumeFileId: Id<"resumeFiles">,
-  source: "trial" | "monthly" | "topup",
+  source: QuotaSource,
 ) {
   await ctx.db.insert("quotaLedger", {
     accountId,
@@ -93,11 +80,14 @@ export async function settleOneAnalysis(
 
 export async function releaseOneAnalysis(
   ctx: MutationCtx,
-  account: Doc<"accounts">,
+  accountId: Id<"accounts">,
   batchId: Id<"batches">,
   resumeFileId: Id<"resumeFiles">,
-  source: "trial" | "monthly" | "topup",
+  source: QuotaSource,
 ) {
+  const account = await ctx.db.get(accountId);
+  if (!account) return;
+
   if (source === "trial") {
     await ctx.db.patch(account._id, {
       trialAnalysesRemaining: account.trialAnalysesRemaining + 1,

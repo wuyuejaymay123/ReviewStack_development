@@ -25,9 +25,25 @@ export default function NewJobPage() {
     try {
       const { jobPostingId } = await create({ title, jdText });
       setPhase("generating");
-      void generateRubric({ jobPostingId }).finally(() => {
-        router.push(`/app/jobs/${jobPostingId}`);
-      });
+      try {
+        const result = await Promise.race([
+          generateRubric({ jobPostingId }),
+          new Promise<never>((_, reject) =>
+            window.setTimeout(
+              () => reject(new Error("Rubric generation timed out")),
+              90_000,
+            ),
+          ),
+        ]);
+        if (result && "ok" in result && result.ok === false) {
+          setError(result.error);
+        }
+      } catch (genErr) {
+        setError(
+          genErr instanceof Error ? genErr.message : t("jobsNew.failed"),
+        );
+      }
+      router.push(`/app/jobs/${jobPostingId}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("jobsNew.failed"));
       setSaving(false);

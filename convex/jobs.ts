@@ -59,11 +59,10 @@ export const get = query({
   args: { jobPostingId: v.id("jobPostings") },
   handler: async (ctx, args) => {
     const { account } = await requireIdentity(ctx);
-    const job = await assertAccountOwnsJob(
-      ctx,
-      account._id,
-      args.jobPostingId,
-    );
+    const job = await ctx.db.get(args.jobPostingId);
+    if (!job || job.accountId !== account._id) {
+      return null;
+    }
     const jd = await ctx.db
       .query("jobDescriptionVersions")
       .withIndex("by_job", (q) => q.eq("jobPostingId", job._id))
@@ -159,6 +158,11 @@ export const setStatus = mutation({
   },
   handler: async (ctx, args) => {
     const { account } = await requireIdentity(ctx);
+    const now = Date.now();
+    await assertWritesEnabled(ctx);
+    if (!accountCanWrite(account, now)) {
+      throw new Error("Account is read-only");
+    }
     const job = await assertAccountOwnsJob(
       ctx,
       account._id,
@@ -182,6 +186,11 @@ export const updateDraftCriterion = mutation({
   },
   handler: async (ctx, args) => {
     const { account } = await requireIdentity(ctx);
+    const now = Date.now();
+    await assertWritesEnabled(ctx);
+    if (!accountCanWrite(account, now)) {
+      throw new Error("Account is read-only");
+    }
     const rubric = await ctx.db.get(args.rubricId);
     if (!rubric || rubric.accountId !== account._id) {
       throw new Error("Rubric not found");
@@ -223,6 +232,9 @@ export const confirmRubric = mutation({
     }
     if (rubric.status !== "draft") {
       throw new Error("Rubric already confirmed");
+    }
+    if (rubric.generationStatus === "pending") {
+      throw new Error("Wait for rubric generation to finish before confirming");
     }
 
     const weightSum = rubric.criteria.reduce((s, c) => s + c.weight, 0);

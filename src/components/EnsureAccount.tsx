@@ -46,6 +46,7 @@ function EnsureAccountInner({ children }: { children: React.ReactNode }) {
   const [bootError, setBootError] = useState<string | null>(null);
   const [ensuring, setEnsuring] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
+  const [ensureAttempted, setEnsureAttempted] = useState(false);
 
   // Don't hang forever on "Signing you in…"
   useEffect(() => {
@@ -61,13 +62,14 @@ function EnsureAccountInner({ children }: { children: React.ReactNode }) {
     if (!clerkLoaded || convexAuthLoading) return;
     if (!isSignedIn || !isAuthenticated) return;
     if (account === undefined || account !== null || ensuring) return;
+    if (bootError || ensureAttempted) return;
 
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     setEnsuring(true);
+    setEnsureAttempted(true);
     setBootError(null);
     void (async () => {
       try {
-        // Warm Clerk → Convex JWT once before ensure
         await getToken({ template: "convex" });
         await ensure({ timezone });
       } catch (err) {
@@ -87,6 +89,8 @@ function EnsureAccountInner({ children }: { children: React.ReactNode }) {
     ensure,
     ensuring,
     getToken,
+    bootError,
+    ensureAttempted,
   ]);
 
   const stillBootingAuth = !clerkLoaded || convexAuthLoading;
@@ -104,11 +108,6 @@ function EnsureAccountInner({ children }: { children: React.ReactNode }) {
       <main className="flex min-h-screen items-center justify-center bg-canvas px-6">
         <div className="max-w-md space-y-3 text-sm text-ink-secondary">
           <p className="font-medium text-ink">{t("ensure.convexAuth")}</p>
-          <p>
-            Clerk loaded: {String(clerkLoaded)} · Convex auth loading:{" "}
-            {String(convexAuthLoading)} · signed in: {String(isSignedIn)} ·
-            authenticated: {String(isAuthenticated)}
-          </p>
           <div className="flex flex-wrap gap-2">
             <Link
               href="/sign-in"
@@ -147,10 +146,9 @@ function EnsureAccountInner({ children }: { children: React.ReactNode }) {
       <main className="flex min-h-screen items-center justify-center bg-canvas px-6">
         <div className="max-w-md space-y-3 text-sm text-ink-secondary">
           <p>{t("ensure.convexAuth")}</p>
-          <p>
-            请确认 Clerk 有名为 <code className="text-ink">convex</code>{" "}
-            的 JWT Template，且 Convex 环境变量{" "}
-            <code className="text-ink">CLERK_JWT_ISSUER_DOMAIN</code> 正确。
+          <p className="text-xs">
+            Check Clerk JWT template <code className="text-ink">convex</code> and
+            Convex env <code className="text-ink">CLERK_JWT_ISSUER_DOMAIN</code>.
           </p>
           <Link
             href="/sign-in"
@@ -174,6 +172,7 @@ function EnsureAccountInner({ children }: { children: React.ReactNode }) {
             onClick={() => {
               setBootError(null);
               setEnsuring(false);
+              setEnsureAttempted(false);
             }}
           >
             {t("common.retry")}

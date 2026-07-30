@@ -136,7 +136,14 @@ export const processResume = internalAction({
       const bytes = Buffer.from(ab);
       const contentHash = createHash("sha256").update(bytes).digest("hex");
 
-      if (payload.duplicateOf) {
+      const claim = await ctx.runMutation(internal.screening.claimContentHash, {
+        resumeFileId: args.resumeFileId,
+        contentHash,
+      });
+      if (claim.outcome === "canceled" || claim.outcome === "missing") {
+        return;
+      }
+      if (claim.outcome === "duplicate") {
         await ctx.runMutation(internal.screening.onResumeTerminal, {
           resumeFileId: args.resumeFileId,
           outcome: "duplicate",
@@ -144,19 +151,7 @@ export const processResume = internalAction({
         });
         return;
       }
-
-      // Check hash against siblings
-      const dup = await ctx.runQuery(internal.screeningInternal.findDuplicate, {
-        jobPostingId: payload.resume.jobPostingId,
-        contentHash,
-        excludeResumeId: args.resumeFileId,
-      });
-      if (dup) {
-        await ctx.runMutation(internal.screening.onResumeTerminal, {
-          resumeFileId: args.resumeFileId,
-          outcome: "duplicate",
-          contentHash,
-        });
+      if (claim.outcome === "already_terminal") {
         return;
       }
 

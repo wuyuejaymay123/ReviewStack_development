@@ -11,12 +11,14 @@ import {
   remainingAnalyses,
   reserveAnalyses,
   settleOneAnalysis,
+  type QuotaSource,
 } from "./lib/quota";
 import { assertWritesEnabled } from "./lib/platform";
 
 const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_FILES = 100;
 const MAX_CONCURRENT = 5;
+const BATCH_STALE_MS = 45 * 60 * 1000;
 
 export const generateUploadUrl = mutation({
   args: {},
@@ -24,6 +26,31 @@ export const generateUploadUrl = mutation({
     await requireIdentity(ctx);
     await assertWritesEnabled(ctx);
     return await ctx.storage.generateUploadUrl();
+  },
+});
+
+/** Bind an uploaded storage blob to the caller's Account before startBatch. */
+export const claimUpload = mutation({
+  args: { storageId: v.id("_storage") },
+  handler: async (ctx, args) => {
+    const { account } = await requireIdentity(ctx);
+    await assertWritesEnabled(ctx);
+    const existing = await ctx.db
+      .query("uploadClaims")
+      .withIndex("by_storage", (q) => q.eq("storageId", args.storageId))
+      .unique();
+    if (existing) {
+      if (existing.accountId !== account._id) {
+        throw new Error("File belongs to another account");
+      }
+      return { ok: true as const };
+    }
+    await ctx.db.insert("uploadClaims", {
+      accountId: account._id,
+      storageId: args.storageId,
+      createdAt: Date.now(),
+    });
+    return { ok: true as const };
   },
 });
 
@@ -76,16 +103,6 @@ export const getCandidate = query({
     const rubric = result
       ? await ctx.db.get(result.scoringRubricVersionId)
       : null;
-    let extractedText: string | null = null;
-    if (resume.extractedTextStorageId) {
-      extractedText = await ctx.storage.getUrl(resume.extractedTextStorageId).then(
-        async (url) => {
-          if (!url) return null;
-          // URL only — client can fetch; keep null server-side for size
-          return null;
-        },
-      );
-    }
     const textUrl = resume.extractedTextStorageId
       ? await ctx.storage.getUrl(resume.extractedTextStorageId)
       : null;
@@ -93,7 +110,7 @@ export const getCandidate = query({
       ? await ctx.storage.getUrl(resume.storageId)
       : null;
 
-    return { resume, result, rubric, textUrl, fileUrl, extractedText };
+    return { resume, result, rubric, textUrl, fileUrl, extractedText: null };
   },
 });
 
@@ -185,10 +202,32 @@ export const startBatch = mutation({
       )
       .unique();
     if (existing) {
+      if (existing.status === "completed" || existing.status === "canceled") {
+        throw new Error(
+          "This upload request was already finished; start a new batch",
+        );
+      }
       return { batchId: existing._id };
     }
 
-    // Reserve for all files; duplicates/failures release later
+    // Verify each storage blob is claimed by this Account
+    for (const file of args.files) {
+      const claim = await ctx.db
+        .query("uploadClaims")
+        .withIndex("by_storage", (q) => q.eq("storageId", file.storageId))
+        .unique();
+      if (!claim || claim.accountId !== account._id) {
+        throw new Error("Upload not registered for this account");
+      }
+      const linked = await ctx.db
+        .query("resumeFiles")
+        .withIndex("by_storage", (q) => q.eq("storageId", file.storageId))
+        .first();
+      if (linked) {
+        throw new Error("File already attached to a resume");
+      }
+    }
+
     const need = args.files.length;
     if (remainingAnalyses(account) < need) {
       throw new Error(
@@ -211,10 +250,11 @@ export const startBatch = mutation({
       createdAt: now,
     });
 
-    await reserveAnalyses(ctx, account, need, batchId);
+    const { sources } = await reserveAnalyses(ctx, account, need, batchId);
 
     const resumeIds = [];
-    for (const file of args.files) {
+    for (let i = 0; i < args.files.length; i++) {
+      const file = args.files[i];
       const resumeId = await ctx.db.insert("resumeFiles", {
         accountId: account._id,
         jobPostingId: job._id,
@@ -223,6 +263,7 @@ export const startBatch = mutation({
         contentHash: "pending",
         storageId: file.storageId,
         status: "uploaded",
+        quotaSource: sources[i] as QuotaSource,
         humanReview: "unreviewed",
         uploadedAt: now,
         expiresAt: now + RETENTION_MS,
@@ -233,7 +274,6 @@ export const startBatch = mutation({
     await ctx.db.patch(batchId, { status: "running" });
     await ctx.db.patch(job._id, { updatedAt: now });
 
-    // Kick off up to MAX_CONCURRENT workers
     for (const id of resumeIds.slice(0, MAX_CONCURRENT)) {
       await ctx.scheduler.runAfter(0, internal.screeningActions.processResume, {
         resumeFileId: id,
@@ -269,25 +309,21 @@ export const cancelBatch = mutation({
         r.status === "parsed" ||
         r.status === "scoring"
       ) {
-        // Only cancel not-yet-finished; in-flight may still complete
-        if (r.status === "uploaded") {
-          await ctx.db.patch(r._id, { status: "canceled" });
-          const freshAccount = await ctx.db.get(account._id);
-          if (freshAccount) {
-            const source =
-              freshAccount.subscriptionStatus === "trial"
-                ? "trial"
-                : "monthly";
-            await releaseOneAnalysis(
-              ctx,
-              freshAccount,
-              batch._id,
-              r._id,
-              source,
-            );
-            released += 1;
-          }
-        }
+        await ctx.db.patch(r._id, {
+          status: "canceled",
+          errorMessage: "Batch canceled",
+        });
+        const source: QuotaSource =
+          r.quotaSource ??
+          (account.subscriptionStatus === "trial" ? "trial" : "monthly");
+        await releaseOneAnalysis(
+          ctx,
+          account._id,
+          batch._id,
+          r._id,
+          source,
+        );
+        released += 1;
       }
     }
 
@@ -296,6 +332,54 @@ export const cancelBatch = mutation({
       completedAt: Date.now(),
       reservedAnalyses: Math.max(0, batch.reservedAnalyses - released),
     });
+  },
+});
+
+/** Atomically claim contentHash for a Resume File; returns duplicate if taken. */
+export const claimContentHash = internalMutation({
+  args: {
+    resumeFileId: v.id("resumeFiles"),
+    contentHash: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const resume = await ctx.db.get(args.resumeFileId);
+    if (!resume) return { outcome: "missing" as const };
+    if (resume.status === "canceled") {
+      return { outcome: "canceled" as const };
+    }
+    if (
+      resume.status === "scored" ||
+      resume.status === "duplicate" ||
+      resume.status === "failed"
+    ) {
+      return { outcome: "already_terminal" as const };
+    }
+
+    const matches = await ctx.db
+      .query("resumeFiles")
+      .withIndex("by_job_and_hash", (q) =>
+        q
+          .eq("jobPostingId", resume.jobPostingId)
+          .eq("contentHash", args.contentHash),
+      )
+      .collect();
+    const other = matches.find(
+      (m) =>
+        m._id !== resume._id &&
+        m.status !== "failed" &&
+        m.status !== "canceled" &&
+        m.status !== "duplicate" &&
+        m.contentHash !== "pending",
+    );
+    if (other) {
+      return { outcome: "duplicate" as const };
+    }
+
+    await ctx.db.patch(resume._id, {
+      contentHash: args.contentHash,
+      hashClaimedAt: Date.now(),
+    });
+    return { outcome: "claimed" as const };
   },
 });
 
@@ -344,13 +428,26 @@ export const onResumeTerminal = internalMutation({
   handler: async (ctx, args) => {
     const resume = await ctx.db.get(args.resumeFileId);
     if (!resume || !resume.batchId) return;
+    if (resume.status === "canceled") {
+      // Already released on cancel — do not settle or double-release
+      return;
+    }
+    if (
+      resume.status === "scored" ||
+      resume.status === "failed" ||
+      resume.status === "duplicate"
+    ) {
+      return;
+    }
+
     const batch = await ctx.db.get(resume.batchId);
     if (!batch) return;
     const account = await ctx.db.get(resume.accountId);
     if (!account) return;
 
-    const source =
-      account.subscriptionStatus === "trial" ? "trial" : "monthly";
+    const source: QuotaSource =
+      resume.quotaSource ??
+      (account.subscriptionStatus === "trial" ? "trial" : "monthly");
 
     if (args.outcome === "duplicate") {
       await ctx.db.patch(resume._id, {
@@ -360,15 +457,18 @@ export const onResumeTerminal = internalMutation({
       });
       await releaseOneAnalysis(
         ctx,
-        account,
+        account._id,
         batch._id,
         resume._id,
         source,
       );
-      await ctx.db.patch(batch._id, {
-        skippedDuplicates: batch.skippedDuplicates + 1,
-        completedFiles: batch.completedFiles + 1,
-      });
+      const b = await ctx.db.get(batch._id);
+      if (b) {
+        await ctx.db.patch(batch._id, {
+          skippedDuplicates: b.skippedDuplicates + 1,
+          completedFiles: b.completedFiles + 1,
+        });
+      }
     } else if (args.outcome === "failed") {
       await ctx.db.patch(resume._id, {
         status: "failed",
@@ -378,41 +478,93 @@ export const onResumeTerminal = internalMutation({
       });
       await releaseOneAnalysis(
         ctx,
-        account,
-        batch._id,
-        resume._id,
-        source,
-      );
-      await ctx.db.patch(batch._id, {
-        failedFiles: batch.failedFiles + 1,
-        completedFiles: batch.completedFiles + 1,
-      });
-    } else if (args.outcome === "scored" && args.result) {
-      await ctx.db.patch(resume._id, {
-        status: "scored",
-        contentHash: args.contentHash ?? resume.contentHash,
-        pageCount: args.pageCount,
-        extractedTextStorageId: args.extractedTextStorageId,
-        errorMessage: undefined,
-      });
-      await ctx.db.insert("analysisResults", {
-        accountId: resume.accountId,
-        jobPostingId: resume.jobPostingId,
-        resumeFileId: resume._id,
-        scoringRubricVersionId: batch.scoringRubricVersionId,
-        ...args.result,
-        createdAt: Date.now(),
-      });
-      await settleOneAnalysis(
-        ctx,
         account._id,
         batch._id,
         resume._id,
         source,
       );
-      await ctx.db.patch(batch._id, {
-        completedFiles: batch.completedFiles + 1,
-      });
+      const b = await ctx.db.get(batch._id);
+      if (b) {
+        await ctx.db.patch(batch._id, {
+          failedFiles: b.failedFiles + 1,
+          completedFiles: b.completedFiles + 1,
+        });
+      }
+    } else if (args.outcome === "scored" && args.result) {
+      // If batch was canceled mid-flight, treat as canceled release
+      if (batch.status === "canceled") {
+        await ctx.db.patch(resume._id, {
+          status: "canceled",
+          errorMessage: "Batch canceled",
+          contentHash: args.contentHash ?? resume.contentHash,
+        });
+        await releaseOneAnalysis(
+          ctx,
+          account._id,
+          batch._id,
+          resume._id,
+          source,
+        );
+        return;
+      }
+
+      // Validate criterion ids against rubric
+      const rubric = await ctx.db.get(batch.scoringRubricVersionId);
+      const allowed = new Set(rubric?.criteria.map((c) => c.id) ?? []);
+      const criteria = args.result.criteria.filter((c) =>
+        allowed.has(c.criterionId),
+      );
+      if (criteria.length === 0 && (rubric?.criteria.length ?? 0) > 0) {
+        await ctx.db.patch(resume._id, {
+          status: "failed",
+          errorMessage: "Model returned no valid criterion scores",
+          contentHash: args.contentHash ?? resume.contentHash,
+        });
+        await releaseOneAnalysis(
+          ctx,
+          account._id,
+          batch._id,
+          resume._id,
+          source,
+        );
+        const b = await ctx.db.get(batch._id);
+        if (b) {
+          await ctx.db.patch(batch._id, {
+            failedFiles: b.failedFiles + 1,
+            completedFiles: b.completedFiles + 1,
+          });
+        }
+      } else {
+        await ctx.db.patch(resume._id, {
+          status: "scored",
+          contentHash: args.contentHash ?? resume.contentHash,
+          pageCount: args.pageCount,
+          extractedTextStorageId: args.extractedTextStorageId,
+          errorMessage: undefined,
+        });
+        await ctx.db.insert("analysisResults", {
+          accountId: resume.accountId,
+          jobPostingId: resume.jobPostingId,
+          resumeFileId: resume._id,
+          scoringRubricVersionId: batch.scoringRubricVersionId,
+          ...args.result,
+          criteria,
+          createdAt: Date.now(),
+        });
+        await settleOneAnalysis(
+          ctx,
+          account._id,
+          batch._id,
+          resume._id,
+          source,
+        );
+        const b = await ctx.db.get(batch._id);
+        if (b) {
+          await ctx.db.patch(batch._id, {
+            completedFiles: b.completedFiles + 1,
+          });
+        }
+      }
     }
 
     const fresh = await ctx.db.get(batch._id);
@@ -434,7 +586,6 @@ export const onResumeTerminal = internalMutation({
         expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
       });
     } else if (fresh && fresh.status === "running") {
-      // Schedule next pending uploaded file
       const pending = await ctx.db
         .query("resumeFiles")
         .withIndex("by_batch_and_status", (q) =>
@@ -469,6 +620,55 @@ export const markStatus = internalMutation({
     ),
   },
   handler: async (ctx, args) => {
+    const resume = await ctx.db.get(args.resumeFileId);
+    if (!resume || resume.status === "canceled") return;
     await ctx.db.patch(args.resumeFileId, { status: args.status });
+  },
+});
+
+/** Fail stuck batches so Account can upload again. */
+export const sweepStaleBatches = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - BATCH_STALE_MS;
+    const candidates = await ctx.db.query("batches").order("desc").take(300);
+    for (const batch of candidates) {
+      if (batch.status !== "running" && batch.status !== "queued") continue;
+      if (batch.createdAt > cutoff) continue;
+
+      const resumes = await ctx.db
+        .query("resumeFiles")
+        .withIndex("by_batch", (q) => q.eq("batchId", batch._id))
+        .collect();
+      let failedExtra = 0;
+      for (const r of resumes) {
+        if (
+          r.status === "uploaded" ||
+          r.status === "parsing" ||
+          r.status === "parsed" ||
+          r.status === "scoring"
+        ) {
+          const source: QuotaSource = r.quotaSource ?? "monthly";
+          await ctx.db.patch(r._id, {
+            status: "failed",
+            errorMessage: "Batch timed out",
+          });
+          await releaseOneAnalysis(
+            ctx,
+            batch.accountId,
+            batch._id,
+            r._id,
+            source,
+          );
+          failedExtra += 1;
+        }
+      }
+      await ctx.db.patch(batch._id, {
+        status: "completed",
+        completedAt: Date.now(),
+        completedFiles: batch.totalFiles,
+        failedFiles: batch.failedFiles + failedExtra,
+      });
+    }
   },
 });

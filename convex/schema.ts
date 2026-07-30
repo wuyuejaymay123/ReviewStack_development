@@ -133,6 +133,12 @@ export default defineSchema({
     storageId: v.optional(v.id("_storage")),
     extractedTextStorageId: v.optional(v.id("_storage")),
     pageCount: v.optional(v.number()),
+    /** Which Quota bucket was reserved for this Resume File. */
+    quotaSource: v.optional(
+      v.union(v.literal("trial"), v.literal("monthly"), v.literal("topup")),
+    ),
+    /** Set once contentHash is claimed; prevents same-batch double score. */
+    hashClaimedAt: v.optional(v.number()),
     status: v.union(
       v.literal("uploaded"),
       v.literal("parsing"),
@@ -152,7 +158,22 @@ export default defineSchema({
     .index("by_batch", ["batchId"])
     .index("by_job_and_hash", ["jobPostingId", "contentHash"])
     .index("by_expires", ["expiresAt"])
-    .index("by_batch_and_status", ["batchId", "status"]),
+    .index("by_batch_and_status", ["batchId", "status"])
+    .index("by_storage", ["storageId"]),
+
+  /** Tracks which Account uploaded a Convex storage blob (anti cross-tenant attach). */
+  uploadClaims: defineTable({
+    accountId: v.id("accounts"),
+    storageId: v.id("_storage"),
+    createdAt: v.number(),
+  }).index("by_storage", ["storageId"]),
+
+  /** Paddle webhook idempotency. */
+  paddleEvents: defineTable({
+    eventId: v.string(),
+    eventType: v.string(),
+    processedAt: v.number(),
+  }).index("by_event_id", ["eventId"]),
 
   analysisResults: defineTable({
     accountId: v.id("accounts"),

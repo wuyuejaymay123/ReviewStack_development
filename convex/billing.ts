@@ -29,10 +29,6 @@ export const summary = query({
   },
 });
 
-/**
- * Returns Checkout hints. Live Paddle.js overlay is wired on the client
- * when NEXT_PUBLIC_PADDLE_CLIENT_TOKEN is set.
- */
 export const checkoutConfig = query({
   args: {},
   handler: async (ctx) => {
@@ -47,18 +43,41 @@ export const checkoutConfig = query({
   },
 });
 
+/** Returns false if event was already processed (idempotent). */
+export const beginWebhookEvent = internalMutation({
+  args: {
+    eventId: v.string(),
+    eventType: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("paddleEvents")
+      .withIndex("by_event_id", (q) => q.eq("eventId", args.eventId))
+      .unique();
+    if (existing) return false;
+    await ctx.db.insert("paddleEvents", {
+      eventId: args.eventId,
+      eventType: args.eventType,
+      processedAt: Date.now(),
+    });
+    return true;
+  },
+});
+
 export const applySubscriptionActive = internalMutation({
   args: {
     paddleCustomerId: v.string(),
     paddleSubscriptionId: v.string(),
     currentPeriodEnd: v.optional(v.number()),
     accountId: v.optional(v.id("accounts")),
+    /** Only true for activated/created — not every subscription.updated */
+    grantMonthly: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     let account = args.accountId
       ? await ctx.db.get(args.accountId)
       : null;
-    if (!account) {
+    if (!account && args.paddleCustomerId) {
       const all = await ctx.db.query("accounts").collect();
       account =
         all.find((a) => a.paddleCustomerId === args.paddleCustomerId) ?? null;
@@ -67,23 +86,30 @@ export const applySubscriptionActive = internalMutation({
       throw new Error("Account not found for Paddle customer");
     }
 
-    await ctx.db.patch(account._id, {
+    const grantMonthly = args.grantMonthly !== false;
+    const patch: Record<string, unknown> = {
       subscriptionStatus: "active",
-      paddleCustomerId: args.paddleCustomerId,
+      paddleCustomerId: args.paddleCustomerId || account.paddleCustomerId,
       paddleSubscriptionId: args.paddleSubscriptionId,
       currentPeriodEnd: args.currentPeriodEnd,
       gracePeriodEndsAt: undefined,
-      monthlyAnalysesRemaining: MONTHLY_GRANT,
       trialAnalysesRemaining: 0,
-    });
-    await ctx.db.insert("quotaLedger", {
-      accountId: account._id,
-      kind: "grant_monthly",
-      amount: MONTHLY_GRANT,
-      source: "monthly",
-      note: "Subscription activated / renewed",
-      createdAt: Date.now(),
-    });
+    };
+    if (grantMonthly) {
+      patch.monthlyAnalysesRemaining = MONTHLY_GRANT;
+    }
+    await ctx.db.patch(account._id, patch);
+
+    if (grantMonthly) {
+      await ctx.db.insert("quotaLedger", {
+        accountId: account._id,
+        kind: "grant_monthly",
+        amount: MONTHLY_GRANT,
+        source: "monthly",
+        note: "Subscription activated / renewed",
+        createdAt: Date.now(),
+      });
+    }
   },
 });
 
@@ -97,7 +123,16 @@ export const applyPastDue = internalMutation({
       (a) => a.paddleSubscriptionId === args.paddleSubscriptionId,
     );
     if (!account) return;
-    const grace = Date.now() + 3 * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    // Do not extend an existing future grace window on replay
+    if (
+      account.subscriptionStatus === "past_due" &&
+      account.gracePeriodEndsAt !== undefined &&
+      account.gracePeriodEndsAt > now
+    ) {
+      return;
+    }
+    const grace = now + 3 * 24 * 60 * 60 * 1000;
     await ctx.db.patch(account._id, {
       subscriptionStatus: "past_due",
       gracePeriodEndsAt: grace,
@@ -126,6 +161,7 @@ export const applyTopup = internalMutation({
   args: {
     paddleCustomerId: v.string(),
     quantityPacks: v.optional(v.number()),
+    eventId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const all = await ctx.db.query("accounts").collect();
@@ -146,7 +182,9 @@ export const applyTopup = internalMutation({
       kind: "grant_topup",
       amount: grant,
       source: "topup",
-      note: `Paddle top-up x${packs}`,
+      note: args.eventId
+        ? `Paddle top-up x${packs} event=${args.eventId}`
+        : `Paddle top-up x${packs}`,
       createdAt: Date.now(),
     });
   },
@@ -158,6 +196,22 @@ export const linkPaddleCustomer = mutation({
   },
   handler: async (ctx, args) => {
     const { account } = await requireIdentity(ctx);
+    if (
+      account.paddleCustomerId &&
+      account.paddleCustomerId !== args.paddleCustomerId
+    ) {
+      throw new Error("Paddle customer already linked to this account");
+    }
+    // Reject if another Account already owns this customer id
+    const all = await ctx.db.query("accounts").collect();
+    const taken = all.find(
+      (a) =>
+        a._id !== account._id &&
+        a.paddleCustomerId === args.paddleCustomerId,
+    );
+    if (taken) {
+      throw new Error("Paddle customer already linked elsewhere");
+    }
     await ctx.db.patch(account._id, {
       paddleCustomerId: args.paddleCustomerId,
     });

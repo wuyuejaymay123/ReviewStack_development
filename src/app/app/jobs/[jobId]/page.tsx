@@ -37,6 +37,7 @@ export default function JobDetailPage({
   const setStatus = useMutation(api.jobs.setStatus);
   const generateRubric = useAction(api.rubricActions.generateForJob);
   const generateUploadUrl = useMutation(api.screening.generateUploadUrl);
+  const claimUpload = useMutation(api.screening.claimUpload);
   const startBatch = useMutation(api.screening.startBatch);
   const setHumanReview = useMutation(api.screening.setHumanReview);
   const csvExport = useQuery(api.exports.exportJobCsv, { jobPostingId });
@@ -45,6 +46,7 @@ export default function JobDetailPage({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const detail = useQuery(
     api.screening.getCandidate,
@@ -69,6 +71,15 @@ export default function JobDetailPage({
 
   async function onConfirm() {
     if (!data?.draftRubric) return;
+    if (data.draftRubric.generationStatus === "pending") {
+      setError(t("job.confirmFail"));
+      return;
+    }
+    if (Math.round(weightSum) !== 100) {
+      setError(t("job.weights", { n: Math.round(weightSum) }));
+      return;
+    }
+    setConfirming(true);
     setError(null);
     try {
       await confirmRubric({ rubricId: data.draftRubric._id });
@@ -76,6 +87,8 @@ export default function JobDetailPage({
       setTab("upload");
     } catch (err) {
       setError(err instanceof Error ? err.message : t("job.confirmFail"));
+    } finally {
+      setConfirming(false);
     }
   }
 
@@ -89,6 +102,22 @@ export default function JobDetailPage({
 
   async function onUpload(files: FileList | null) {
     if (!files?.length) return;
+    const list = Array.from(files);
+    if (list.length > 100) {
+      setError("Max 100 files per batch — extra files were not included.");
+    }
+    const picked = list.slice(0, 100);
+    for (const file of picked) {
+      if (file.size > 10 * 1024 * 1024) {
+        setError(`${file.name} exceeds 10 MB`);
+        return;
+      }
+      const lower = file.name.toLowerCase();
+      if (!lower.endsWith(".pdf") && !lower.endsWith(".docx")) {
+        setError(`${file.name}: only PDF and DOCX are supported`);
+        return;
+      }
+    }
     setUploading(true);
     setError(null);
     try {
@@ -96,7 +125,7 @@ export default function JobDetailPage({
         storageId: Id<"_storage">;
         fileName: string;
       }> = [];
-      for (const file of Array.from(files).slice(0, 100)) {
+      for (const file of picked) {
         const postUrl = await generateUploadUrl({});
         const result = await fetch(postUrl, {
           method: "POST",
@@ -105,6 +134,7 @@ export default function JobDetailPage({
         });
         if (!result.ok) throw new Error(`Upload failed for ${file.name}`);
         const json = (await result.json()) as { storageId: Id<"_storage"> };
+        await claimUpload({ storageId: json.storageId });
         uploaded.push({ storageId: json.storageId, fileName: file.name });
       }
       await startBatch({
@@ -165,8 +195,15 @@ export default function JobDetailPage({
         ) : null
       }
     >
-      {!data ? (
+      {data === undefined ? (
         <p className="text-sm text-ink-secondary">{t("job.loading")}</p>
+      ) : data === null ? (
+        <div className="space-y-3 text-sm text-ink-secondary">
+          <p>Job not found.</p>
+          <Link href="/app/jobs" className="font-medium text-teal">
+            {t("job.allJobs")}
+          </Link>
+        </div>
       ) : (
         <div className="space-y-6">
           <nav className="flex gap-4 text-sm font-medium">
@@ -238,8 +275,13 @@ export default function JobDetailPage({
                         </button>
                         <button
                           type="button"
+                          disabled={
+                            confirming ||
+                            data.draftRubric?.generationStatus === "pending" ||
+                            Math.round(weightSum) !== 100
+                          }
                           onClick={() => void onConfirm()}
-                          className="rounded-md bg-teal px-4 py-2 text-sm font-medium text-white hover:bg-teal-hover"
+                          className="rounded-md bg-teal px-4 py-2 text-sm font-medium text-white hover:bg-teal-hover disabled:opacity-50"
                         >
                           {t("job.confirm")}
                         </button>

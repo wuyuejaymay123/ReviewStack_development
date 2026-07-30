@@ -18,11 +18,12 @@ export async function getIdentity(
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) return null;
 
-  const user = await ctx.db
+  const users = await ctx.db
     .query("users")
     .withIndex("by_clerk_user", (q) => q.eq("clerkUserId", identity.subject))
-    .unique();
-  if (!user) return null;
+    .collect();
+  if (users.length === 0) return null;
+  const user = users.sort((a, b) => a.createdAt - b.createdAt)[0];
 
   const account = await ctx.db.get(user.accountId);
   if (!account) return null;
