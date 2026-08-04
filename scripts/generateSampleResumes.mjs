@@ -96,83 +96,114 @@ function buildSimplePdf(lines) {
   return Buffer.concat([body, Buffer.from(xref, "ascii")]);
 }
 
-async function writeDocxJordan() {
+async function writeDocx(person) {
   const children = [
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      children: [new TextRun({ text: "Jordan Lee", bold: true, size: 32 })],
+      children: [new TextRun({ text: person.name, bold: true, size: 32 })],
     }),
     new Paragraph({
-      children: [
-        new TextRun({
-          text: "jordan.lee.demo@example.com · (312) 555-0198 · Chicago, IL",
-          size: 20,
-        }),
-      ],
+      children: [new TextRun({ text: person.header, size: 20 })],
       spacing: { after: 200 },
     }),
     new Paragraph({ text: "Summary", heading: HeadingLevel.HEADING_1 }),
-    new Paragraph({
-      text: "Retail and call-center associate transitioning toward customer support. Friendly communicator with phone experience; limited SaaS ticketing exposure.",
-      spacing: { after: 120 },
-    }),
+    new Paragraph({ text: person.summary, spacing: { after: 120 } }),
     new Paragraph({ text: "Experience", heading: HeadingLevel.HEADING_1 }),
-    new Paragraph({
-      children: [
-        new TextRun({
-          text: "Call Center Representative — Midwest Retail Hotline",
-          bold: true,
-        }),
-      ],
-    }),
-    new Paragraph({
-      children: [new TextRun({ text: "2022 – Present", italics: true })],
-    }),
-    new Paragraph({
-      text: "Answer inbound phone calls about store hours, returns, and order status (average 70 calls/day).",
-      bullet: { level: 0 },
-    }),
-    new Paragraph({
-      text: "Follow scripts and escalate billing disputes to supervisors.",
-      bullet: { level: 0 },
-    }),
-    new Paragraph({
-      text: "Noted for calm tone on frustrated callers; no written chat queue ownership.",
-      bullet: { level: 0 },
-    }),
-    new Paragraph({
-      children: [
-        new TextRun({ text: "Sales Floor Associate — City Goods", bold: true }),
-      ],
-    }),
-    new Paragraph({
-      children: [new TextRun({ text: "2020 – 2022", italics: true })],
-    }),
-    new Paragraph({
-      text: "Helped in-store customers find products and process returns at POS.",
-      bullet: { level: 0 },
-    }),
-    new Paragraph({
-      text: "Occasional use of store inventory system; no Zendesk/Intercom experience.",
-      bullet: { level: 0 },
-    }),
-    new Paragraph({ text: "Skills", heading: HeadingLevel.HEADING_1 }),
-    new Paragraph({ text: "Phone customer service", bullet: { level: 0 } }),
-    new Paragraph({ text: "POS systems", bullet: { level: 0 } }),
-    new Paragraph({ text: "Microsoft Outlook", bullet: { level: 0 } }),
-    new Paragraph({ text: "Basic Excel", bullet: { level: 0 } }),
-    new Paragraph({ text: "Education", heading: HeadingLevel.HEADING_1 }),
-    new Paragraph({
-      text: "Associate degree, General Studies — Community College, 2020",
-    }),
   ];
-
+  for (const job of person.jobs) {
+    children.push(
+      new Paragraph({
+        children: [new TextRun({ text: job.title, bold: true })],
+      }),
+      new Paragraph({
+        children: [new TextRun({ text: job.dates, italics: true })],
+      }),
+      ...job.bullets.map(
+        (t) => new Paragraph({ text: t, bullet: { level: 0 } }),
+      ),
+    );
+  }
+  children.push(
+    new Paragraph({ text: "Skills", heading: HeadingLevel.HEADING_1 }),
+    ...person.skills.map(
+      (t) => new Paragraph({ text: t, bullet: { level: 0 } }),
+    ),
+    new Paragraph({ text: "Education", heading: HeadingLevel.HEADING_1 }),
+    new Paragraph({ text: person.education }),
+  );
   const doc = new Document({ sections: [{ children }] });
   const buf = await Packer.toBuffer(doc);
-  const file = path.join(outDir, "Jordan_Lee_Support_Associate.docx");
+  const file = path.join(outDir, person.file);
   fs.writeFileSync(file, buf);
   return file;
 }
+
+const alexDocx = {
+  file: "Alex_Rivera_Customer_Support.docx",
+  name: "Alex Rivera",
+  header: "alex.rivera.demo@example.com · (415) 555-0142 · Austin, TX (Remote)",
+  summary:
+    "Customer support specialist with 3+ years helping SMB SaaS customers by email and chat. Strong written English, Zendesk workflows, and help-center article improvements.",
+  jobs: [
+    {
+      title: "Customer Support Specialist — Northbeam Software",
+      dates: "2023 – Present",
+      bullets: [
+        "Handle 40-60 email/chat tickets per day for B2B SMB customers.",
+        "First response under 2 hours; troubleshoot with Zendesk and runbooks.",
+        "Maintained 96% CSAT; wrote 12 help-center articles and 8 macros.",
+      ],
+    },
+    {
+      title: "Support Associate — Parcelly Logistics SaaS tools",
+      dates: "2021 – 2023",
+      bullets: [
+        "Supported SMB shippers via Freshdesk; CRM tags for contact reasons.",
+        "Handed off accounts with HubSpot context notes.",
+      ],
+    },
+  ],
+  skills: [
+    "Zendesk, Freshdesk, Intercom (light), HubSpot Service",
+    "Written English for US SMB customers; basic HTML; reading API errors",
+    "Remote async communication and queue prioritization",
+  ],
+  education: "B.A. Communication — State University, 2021",
+};
+
+const jordanDocx = {
+  file: "Jordan_Lee_Support_Associate.docx",
+  name: "Jordan Lee",
+  header: "jordan.lee.demo@example.com · (312) 555-0198 · Chicago, IL",
+  summary:
+    "Retail and call-center associate transitioning toward customer support. Friendly communicator with phone experience; limited SaaS ticketing exposure.",
+  jobs: [
+    {
+      title: "Call Center Representative — Midwest Retail Hotline",
+      dates: "2022 – Present",
+      bullets: [
+        "Answer inbound phone calls about store hours, returns, and order status (average 70 calls/day).",
+        "Follow scripts and escalate billing disputes to supervisors.",
+        "Noted for calm tone on frustrated callers; no written chat queue ownership.",
+      ],
+    },
+    {
+      title: "Sales Floor Associate — City Goods",
+      dates: "2020 – 2022",
+      bullets: [
+        "Helped in-store customers find products and process returns at POS.",
+        "Occasional use of store inventory system; no Zendesk/Intercom experience.",
+      ],
+    },
+  ],
+  skills: [
+    "Phone customer service",
+    "POS systems",
+    "Microsoft Outlook",
+    "Basic Excel",
+  ],
+  education: "Associate degree, General Studies — Community College, 2020",
+};
 
 const pdfPath = path.join(outDir, "Alex_Rivera_Customer_Support.pdf");
 const pdfBuf = buildSimplePdf(alexLines);
@@ -181,13 +212,20 @@ fs.writeFileSync(pdfPath, pdfBuf);
 const parsed = await pdfParse(pdfBuf);
 const textLen = (parsed.text || "").trim().length;
 console.log("PDF pages=", parsed.numpages, "textLen=", textLen);
-console.log("preview:", (parsed.text || "").slice(0, 120));
 if (textLen < 100) {
   console.error("PDF extraction too short");
   process.exit(1);
 }
+// Re-read from disk to catch any FS issues
+const fromDisk = await pdfParse(fs.readFileSync(pdfPath));
+if ((fromDisk.text || "").trim().length < 100) {
+  console.error("PDF on disk failed parse");
+  process.exit(1);
+}
 
-const docxPath = await writeDocxJordan();
+const alexPath = await writeDocx(alexDocx);
+const jordanPath = await writeDocx(jordanDocx);
 console.log("Wrote:");
 console.log(pdfPath);
-console.log(docxPath);
+console.log(alexPath);
+console.log(jordanPath);

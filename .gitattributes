@@ -1,0 +1,10 @@
+# Prevent CRLF corruption of binary resumes / assets
+*.pdf binary
+*.docx binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.woff binary
+*.woff2 binary

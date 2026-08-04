@@ -32,7 +32,15 @@ async function parseFile(
 ): Promise<{ text: string; pageCount: number }> {
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".pdf") || bytes.subarray(0, 4).toString() === "%PDF") {
-    const parsed = await pdfParse(bytes);
+    let parsed: { text: string; numpages?: number };
+    try {
+      parsed = await pdfParse(bytes);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "parse error";
+      throw new Error(
+        `PDF could not be read (${detail}). Use a text-based PDF or DOCX — image-only/scanned PDFs are not supported.`,
+      );
+    }
     const pageCount = parsed.numpages ?? 0;
     if (pageCount > MAX_PAGES) {
       throw new Error(`PDF exceeds ${MAX_PAGES} pages`);
