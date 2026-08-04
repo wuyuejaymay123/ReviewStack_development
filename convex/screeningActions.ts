@@ -9,6 +9,7 @@ import {
   createJsonCompletion,
   provisionalScoringModel,
 } from "./lib/aiProvider";
+import { parseModelJson } from "./lib/jsonParse";
 import {
   computeTotalScore,
   quoteExistsInSource,
@@ -217,7 +218,7 @@ Rules:
         ],
       });
 
-      const parsed = JSON.parse(completion.content) as {
+      const parsed = parseModelJson<{
         criteria: Array<{
           criterionId: string;
           rating: number;
@@ -234,7 +235,7 @@ Rules:
         concerns: string[];
         evidenceCoverage: "complete" | "partial" | "limited";
         missingItems: string[];
-      };
+      }>(completion.content);
 
       const criteriaOut = parsed.criteria.map((c) => {
         const quotes = (c.quotes ?? [])

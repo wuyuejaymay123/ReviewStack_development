@@ -52,12 +52,18 @@ export async function createJsonCompletion(args: {
   }
 
   const jsonObject = useJsonObjectMode();
-  const messages = jsonObject
+  const modelLower = args.model.toLowerCase();
+  const isDeepseek = modelLower.includes("deepseek");
+  // Compact schema hint — full schema dumps burn tokens and encourage truncation
+  const schemaHint = jsonObject
+    ? `Return ONLY valid compact JSON (no markdown) for "${args.schemaName}". Keep every string short. Schema summary: ${JSON.stringify(args.schema).slice(0, 1800)}`
+    : null;
+  const messages = schemaHint
     ? [
         ...args.messages,
         {
           role: "user" as const,
-          content: `Return ONLY valid JSON (no markdown) matching this JSON Schema named "${args.schemaName}":\n${JSON.stringify(args.schema)}`,
+          content: schemaHint,
         },
       ]
     : args.messages;
@@ -65,7 +71,7 @@ export async function createJsonCompletion(args: {
   const body: Record<string, unknown> = {
     model: args.model,
     messages,
-    max_tokens: args.maxTokens ?? 4000,
+    max_tokens: args.maxTokens ?? (isDeepseek ? 8192 : 4000),
     response_format: jsonObject
       ? { type: "json_object" }
       : {
@@ -77,6 +83,10 @@ export async function createJsonCompletion(args: {
           },
         },
   };
+  // DeepSeek V4: disable thinking for structured JSON (avoids truncated output)
+  if (isDeepseek) {
+    body.thinking = { type: "disabled" };
+  }
 
   const response = await fetch(`${apiBase()}/chat/completions`, {
     method: "POST",

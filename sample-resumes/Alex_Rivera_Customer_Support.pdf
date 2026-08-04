@@ -1,0 +1,83 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 1204 >>
+stream
+BT
+/F1 11 Tf
+14 TL
+50 750 Td
+(Alex Rivera) Tj
+T*
+(alex.rivera.demo@example.com | \(415\) 555-0142 | Austin, TX \(Remote\)) Tj
+T*
+( ) Tj
+T*
+(Summary) Tj
+T*
+(Customer support specialist with 3+ years helping SMB SaaS customers by email and chat.) Tj
+T*
+(Strong written English, Zendesk workflows, and help-center article improvements.) Tj
+T*
+( ) Tj
+T*
+(Experience) Tj
+T*
+(Customer Support Specialist - Northbeam Software \(2023 - Present\)) Tj
+T*
+(- Handle 40-60 email/chat tickets per day for B2B SMB customers.) Tj
+T*
+(- First response under 2 hours; troubleshoot with Zendesk and runbooks.) Tj
+T*
+(- Maintained 96% CSAT; wrote 12 help-center articles and 8 macros.) Tj
+T*
+( ) Tj
+T*
+(Support Associate - Parcelly Logistics SaaS tools \(2021 - 2023\)) Tj
+T*
+(- Supported SMB shippers via Freshdesk; CRM tags for contact reasons.) Tj
+T*
+(- Handed off accounts with HubSpot context notes.) Tj
+T*
+( ) Tj
+T*
+(Skills) Tj
+T*
+(- Zendesk, Freshdesk, Intercom \(light\), HubSpot Service) Tj
+T*
+(- Written English for US SMB customers; basic HTML; reading API errors) Tj
+T*
+(- Remote async communication and queue prioritization) Tj
+T*
+( ) Tj
+T*
+(Education) Tj
+T*
+(B.A. Communication - State University, 2021) Tj
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001497 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1567
+%%EOF

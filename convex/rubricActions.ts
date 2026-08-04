@@ -8,6 +8,7 @@ import {
   createJsonCompletion,
   provisionalRubricModel,
 } from "./lib/aiProvider";
+import { parseModelJson } from "./lib/jsonParse";
 import { normalizeWeights, newCriterionId, Criterion } from "./lib/rubric";
 
 type GenerateResult =
@@ -85,51 +86,71 @@ export const generateForJob = action({
     });
 
     try {
+      const jdTrimmed =
+        payload.jdText.length > 6000
+          ? `${payload.jdText.slice(0, 6000)}\n…[truncated]`
+          : payload.jdText;
+
       const result = await createJsonCompletion({
         model: provisionalRubricModel(),
         schemaName: "scoring_rubric",
         schema: rubricSchema as unknown as Record<string, unknown>,
+        maxTokens: 8192,
         messages: [
           {
             role: "system",
             content: `You create hiring scoring rubrics for US SMB roles.
 Rules:
-- Output 3–6 job-relevant criteria only.
-- Weights must be positive numbers that will be normalized to 100.
-- Each criterion needs exactly 5 behavioral anchors labeled 0 through 4.
-- Never include protected characteristics (race, sex, age, religion, disability, national origin, pregnancy, etc.) or prestige proxies (elite schools, famous employers as merit).
-- If the JD asks for protected or unlawful filters, exclude them and list a short warning.
-- mustHave=true only for clearly stated hard requirements that can be evidenced in a resume.
-- English only. Be concrete and evidence-oriented.`,
+- Output exactly 3–5 job-relevant criteria (prefer 4).
+- Weights: positive numbers; will be normalized to 100.
+- Each criterion: name (≤40 chars), description (≤120 chars), rationale (≤80 chars).
+- anchors: exactly 5 short strings for ratings 0–4; each ≤90 characters. Format: "0 — …", "1 — …", etc.
+- No protected characteristics or prestige proxies.
+- If JD asks for unlawful filters, omit them and put a short note in warnings[].
+- mustHave=true only for hard requirements evidencable on a resume.
+- English only. Prefer short, compact JSON — do not pad text.`,
           },
           {
             role: "user",
-            content: `Job title: ${payload.title}\n\nJob description:\n${payload.jdText}`,
+            content: `Job title: ${payload.title}\n\nJob description:\n${jdTrimmed}`,
           },
         ],
       });
 
-      const parsed = JSON.parse(result.content) as {
-        warnings: string[];
+      const parsed = parseModelJson<{
+        warnings?: string[];
         criteria: Array<{
           name: string;
           description: string;
           weight: number;
           mustHave: boolean;
           anchors: string[];
-          rationale: string;
+          rationale?: string;
         }>;
-      };
+      }>(result.content);
+
+      if (!Array.isArray(parsed.criteria)) {
+        throw new Error("Model JSON missing criteria array");
+      }
 
       let criteria: Criterion[] = parsed.criteria.map((c) => ({
         id: newCriterionId(),
-        name: c.name.trim(),
-        description: c.description.trim(),
-        weight: Math.max(1, Math.round(c.weight)),
-        mustHave: c.mustHave,
-        anchors: c.anchors.slice(0, 5),
-        rationale: c.rationale,
+        name: String(c.name ?? "").trim().slice(0, 80),
+        description: String(c.description ?? "").trim().slice(0, 300),
+        weight: Math.max(1, Math.round(Number(c.weight) || 1)),
+        mustHave: Boolean(c.mustHave),
+        anchors: (c.anchors ?? []).slice(0, 5).map((a) => String(a).slice(0, 160)),
+        rationale: c.rationale ? String(c.rationale).slice(0, 200) : undefined,
       }));
+
+      // Pad anchors if model under-delivered
+      criteria = criteria.map((c) => {
+        const anchors = [...c.anchors];
+        while (anchors.length < 5) {
+          anchors.push(`${anchors.length} — Insufficient evidence`);
+        }
+        return { ...c, anchors };
+      });
 
       if (criteria.length < 3 || criteria.length > 6) {
         throw new Error("Model returned invalid criterion count");
