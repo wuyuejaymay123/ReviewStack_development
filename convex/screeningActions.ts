@@ -15,12 +15,11 @@ import {
   quoteExistsInSource,
   redactResumeText,
 } from "./lib/scoring";
-
-// Import lib entry directly — package root runs debug PDF when module.parent is unset (Convex bundle).
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const pdfParse = require("pdf-parse/lib/pdf-parse.js") as (
-  data: Buffer,
-) => Promise<{ text: string; numpages?: number }>;
+import {
+  extractPdfTextLayer,
+  isUsefulResumeText,
+} from "./lib/pdfExtract";
+import { ocrPdf } from "./lib/ocr";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PAGES = 20;
@@ -29,27 +28,30 @@ const MAX_INPUT_CHARS = 120_000;
 async function parseFile(
   bytes: Buffer,
   fileName: string,
-): Promise<{ text: string; pageCount: number }> {
+): Promise<{ text: string; pageCount: number; extractSource: string }> {
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".pdf") || bytes.subarray(0, 4).toString() === "%PDF") {
-    let parsed: { text: string; numpages?: number };
-    try {
-      parsed = await pdfParse(bytes);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : "parse error";
-      throw new Error(
-        `PDF could not be read (${detail}). Use a text-based PDF or DOCX — image-only/scanned PDFs are not supported.`,
-      );
-    }
-    const pageCount = parsed.numpages ?? 0;
-    if (pageCount > MAX_PAGES) {
+    const layer = await extractPdfTextLayer(bytes);
+    if (layer.pageCount > MAX_PAGES) {
       throw new Error(`PDF exceeds ${MAX_PAGES} pages`);
     }
-    const text = (parsed.text ?? "").trim();
-    if (!text) {
-      throw new Error("PDF has no extractable text (OCR not supported)");
+    if (isUsefulResumeText(layer.text)) {
+      return {
+        text: layer.text,
+        pageCount: layer.pageCount,
+        extractSource: "pdf_text_layer",
+      };
     }
-    return { text, pageCount };
+    // Scanned / image PDF → OCR
+    const ocr = await ocrPdf(bytes);
+    if (ocr.pageCount > MAX_PAGES) {
+      throw new Error(`PDF exceeds ${MAX_PAGES} pages`);
+    }
+    return {
+      text: ocr.text,
+      pageCount: ocr.pageCount,
+      extractSource: `ocr:${ocr.provider}`,
+    };
   }
   if (lower.endsWith(".docx")) {
     const result = await mammoth.extractRawText({ buffer: bytes });
@@ -57,12 +59,11 @@ async function parseFile(
     if (!text) {
       throw new Error("DOCX has no extractable text");
     }
-    // Approximate pages ~3000 chars
     const pageCount = Math.max(1, Math.ceil(text.length / 3000));
     if (pageCount > MAX_PAGES) {
       throw new Error(`Document exceeds ~${MAX_PAGES} pages`);
     }
-    return { text, pageCount };
+    return { text, pageCount, extractSource: "docx" };
   }
   throw new Error("Only PDF and DOCX are supported");
 }

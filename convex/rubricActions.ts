@@ -99,7 +99,7 @@ export const generateForJob = action({
         messages: [
           {
             role: "system",
-            content: `You create hiring scoring rubrics for US SMB roles.
+            content: `You create hiring scoring rubrics for SMB roles.
 Rules:
 - Output exactly 3–5 job-relevant criteria (prefer 4).
 - Weights: positive numbers; will be normalized to 100.

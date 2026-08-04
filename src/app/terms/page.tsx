@@ -8,7 +8,7 @@ import { buildPageMetadata } from "@/lib/seo/site";
 export const metadata = buildPageMetadata({
   title: "Terms of Service",
   description:
-    "ReviewStack Terms of Service: decision-support AI resume review, no auto-reject, acceptable use, and retention summary.",
+    "ReviewStack Terms of Service: decision-support AI resume review, global availability, no auto-reject, acceptable use, and retention summary.",
   path: "/terms",
 });
 
@@ -25,24 +25,34 @@ export default function TermsPage() {
         <h1 className="text-3xl font-semibold tracking-tight text-ink">
           Terms of Service
         </h1>
-        <p className="mt-2 text-sm text-ink-muted">Last updated: July 2026</p>
+        <p className="mt-2 text-sm text-ink-muted">Last updated: August 2026</p>
         <div className="mt-8 space-y-4 text-sm leading-relaxed text-ink-secondary">
           <p>
             ReviewStack provides AI-assisted resume review tools for hiring
-            teams. Scores and summaries are decision support only — you remain
-            responsible for all hiring decisions. The product does not
-            auto-reject candidates.
+            teams worldwide. Scores and summaries are decision support only —
+            you remain responsible for all hiring decisions. The product does
+            not auto-reject candidates.
           </p>
           <p>
-            You must have lawful rights to upload candidate materials. Do not
-            upload content you are not authorized to process. Resume files are
-            retained for a fixed period (90 days from first successful upload)
-            unless deleted earlier.
+            You must have lawful rights to upload candidate materials in your
+            jurisdiction. Do not upload content you are not authorized to
+            process. Resume files are retained for a fixed period (90 days from
+            first successful upload) unless deleted earlier.
           </p>
           <p>
-            Paid subscriptions and top-ups are billed through Paddle. Refunds
-            are not offered except where required by law. Fair-use and abuse
-            limits may apply to protect service stability.
+            The service uses third-party infrastructure for authentication,
+            storage, AI processing, optional OCR, and payments. AI and OCR
+            providers may process data outside your country. See the{" "}
+            <Link href="/privacy" className="font-medium text-teal hover:underline">
+              Privacy Policy
+            </Link>
+            .
+          </p>
+          <p>
+            Paid subscriptions and top-ups are billed in USD through Paddle
+            (Merchant of Record). Tax/VAT may be calculated at checkout.
+            Refunds are not offered except where required by law. Fair-use and
+            abuse limits may apply to protect service stability.
           </p>
           <p>
             Contact:{" "}
@@ -52,13 +62,6 @@ export default function TermsPage() {
             >
               {SUPPORT_EMAIL}
             </a>
-          </p>
-          <p>
-            See also{" "}
-            <Link href="/privacy" className="font-medium text-teal hover:underline">
-              Privacy Policy
-            </Link>
-            .
           </p>
         </div>
       </main>

@@ -35,7 +35,8 @@ export default function SmbHrUseCasePage() {
           <h2 className="text-xl font-semibold text-ink">Who this is for</h2>
           <p>
             Solo HR generalists, office managers who hire, and founding teams
-            reviewing contractor or full-time applications.
+            worldwide reviewing contractor or full-time applications — teams
+            that need a shared rubric without an enterprise recruiting stack.
           </p>
           <h2 className="text-xl font-semibold text-ink">Typical outcome</h2>
           <p>

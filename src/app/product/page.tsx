@@ -65,9 +65,11 @@ export default function ProductPage() {
         <section className="mt-12">
           <h2 className="text-2xl font-semibold text-ink">Compliance posture</h2>
           <p className="mt-4 text-ink-secondary">
-            ReviewStack does not claim Local Law 144 certification or
-            lawyer-approved policies. Use it as decision support with human
-            oversight. See{" "}
+            Available worldwide for small teams. We do not claim Local Law 144,
+            GDPR certification, data-residency guarantees, or lawyer-approved
+            policies. Third-party AI may process text outside your country. Use
+            ReviewStack as decision support with human oversight — not as a
+            regulated-industry compliance stack. See{" "}
             <Link href="/terms" className="font-medium text-teal hover:underline">
               Terms
             </Link>{" "}

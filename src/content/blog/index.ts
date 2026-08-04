@@ -32,7 +32,7 @@ export const BLOG_POSTS: BlogPost[] = [
     slug: "score-resumes-without-auto-reject",
     title: "How to score resumes without auto-rejecting candidates",
     description:
-      "Decision-support scoring is not the same as automated rejection. Here is a safer pattern for US SMB hiring teams.",
+      "Decision-support scoring is not the same as automated rejection. Here is a safer pattern for small hiring teams.",
     datePublished: "2026-07-02",
     tags: ["compliance-minded", "process"],
     body: [
@@ -56,7 +56,7 @@ export const BLOG_POSTS: BlogPost[] = [
     body: [
       "SMB hiring managers often receive a zip of PDFs after a job post spikes. Spreadsheets and inbox triage do not scale past a few dozen files.",
       "## Batch constraints that matter",
-      "ReviewStack accepts PDF and DOCX with searchable text (no OCR in v1), up to 100 files per batch, with page and size limits designed for typical professional resumes.",
+      "ReviewStack accepts PDF and DOCX (searchable text; scanned/image PDFs via OCR when enabled), up to 100 files per batch, with page and size limits designed for typical professional resumes.",
       "## Rubric once, score many",
       "Generate and confirm a rubric for the job, then run the batch. Compare candidates on the same criteria instead of rewriting notes per file.",
       "## Keep an audit trail of evidence",
@@ -96,7 +96,7 @@ export const BLOG_POSTS: BlogPost[] = [
       "## Redaction before model calls",
       "Deterministic server-side redaction runs before text is sent to AI providers. The goal is to reduce unnecessary sensitive fields while keeping employment history usable for scoring.",
       "## Subprocessors",
-      "Auth (Clerk), backend storage (Convex), AI providers, and payments (Paddle) are part of the service path. See our [privacy policy](/privacy).",
+      "Auth (Clerk), backend storage (Convex), AI providers (which may process text outside your country), optional OCR, and payments (Paddle) are part of the service path. See our [privacy policy](/privacy).",
     ],
   },
   {

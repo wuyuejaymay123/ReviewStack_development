@@ -33,8 +33,13 @@ export default function AboutPage() {
             sprawl.
           </p>
           <p>
-            The product is English-first for US SMB hiring workflows. Support is
-            available at{" "}
+            Available worldwide for small teams. The product is English-first
+            with Chinese available in-app; pricing is in USD via Paddle. We are
+            not a certified enterprise compliance suite — see our{" "}
+            <Link href="/privacy" className="font-medium text-teal hover:underline">
+              Privacy Policy
+            </Link>{" "}
+            for how AI subprocessors work. Support:{" "}
             <a
               className="font-medium text-teal hover:underline"
               href={`mailto:${SUPPORT_EMAIL}`}

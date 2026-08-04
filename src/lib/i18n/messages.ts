@@ -113,7 +113,7 @@ const en: Dict = {
   "job.confirmFail": "Confirm failed",
   "job.uploadTitle": "Upload resumes",
   "job.uploadHint":
-    "PDF or DOCX only · up to 100 files · 10 MB / 20 pages each · searchable text (no OCR). Select multiple files in the picker (Ctrl/Cmd+click). Folders are not supported — open the folder and select the files.",
+    "PDF or DOCX · up to 100 files · 10 MB / 20 pages each. Text PDFs extract directly; scanned/image PDFs use OCR when configured. Select multiple with Ctrl/Cmd+click. Folders are not supported.",
   "job.confirmFirst": "Confirm the rubric before uploading resumes.",
   "job.drop": "Drop PDF/DOCX files here, or browse",
   "job.dropActive": "Drop files to upload",
@@ -322,7 +322,7 @@ const zh: Dict = {
   "job.confirmFail": "确认失败",
   "job.uploadTitle": "上传简历",
   "job.uploadHint":
-    "仅 PDF / DOCX · 每批最多 100 个 · 单文件 10 MB / 20 页 · 需可搜索文本（不做 OCR）。在文件选择器中可多选（Ctrl/Cmd+点击）。不支持拖入文件夹 — 请打开文件夹后选中文件。",
+    "仅 PDF / DOCX · 每批最多 100 个 · 单文件 10 MB / 20 页。文字型 PDF 直接抽取；扫描/图片 PDF 在配置 OCR 后可识别。可用 Ctrl/Cmd 多选。不支持拖入文件夹。",
   "job.confirmFirst": "请先确认评分标准，再上传简历。",
   "job.drop": "将 PDF/DOCX 拖到此处，或点击浏览",
   "job.dropActive": "松开以上传文件",

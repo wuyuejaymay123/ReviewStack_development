@@ -29,17 +29,18 @@ export const RETENTION = {
 export const DOES = [
   "Draft a job-specific scoring rubric (3–6 criteria, weights, 0–4 anchors) for human confirmation",
   "Score resumes against the confirmed rubric with evidence quotes from the source text",
-  "Support bulk PDF/DOCX upload (searchable text; no OCR in v1)",
+  "Support bulk PDF/DOCX upload (searchable text; scanned/image PDFs via OCR when enabled)",
   "Let humans mark review status and export CSV",
-  "Provide trial and paid quota with transparent pricing",
+  "Provide trial and paid quota with transparent USD pricing for teams worldwide",
 ] as const;
 
 export const DOES_NOT = [
   "Auto-reject or auto-hire candidates",
   "Replace an ATS or full recruiting workflow",
-  "Claim Local Law 144 certification or lawyer-approved compliance",
+  "Claim Local Law 144, GDPR certification, data-residency guarantees, or lawyer-approved compliance",
   "Market “best candidate” or guaranteed hire outcomes",
   "Silently change models mid-batch without a new Model Policy Version",
+  "Position itself for government, healthcare, or other highly regulated hiring stacks without extra review",
 ] as const;
 
 export const PRIMARY_KEYWORDS = [
@@ -52,6 +53,16 @@ export const FAQ_ITEMS: { question: string; answer: string }[] = [
   {
     question: "What is ReviewStack?",
     answer: `${BRAND} is ${TAGLINE} It helps small HR teams score resumes against a confirmed rubric and review evidence quotes — humans always make the hiring call.`,
+  },
+  {
+    question: "Who is ReviewStack for?",
+    answer:
+      "Small HR teams and hiring managers worldwide who need bulk resume review with transparent criteria and source quotes — not fully automated rejection pipelines. The product UI is English-first with Chinese available in-app. Pricing is in USD via Paddle.",
+  },
+  {
+    question: "Is ReviewStack available worldwide?",
+    answer:
+      "Yes for most small teams that can pay in USD and use a modern browser. We are a global SMB tool, not a certified enterprise compliance product. If you need guaranteed EU/US-only AI processing, GDPR DPA packaging, or regulated-industry controls, contact support before relying on the service for those requirements.",
   },
   {
     question: "Does ReviewStack auto-reject candidates?",
@@ -70,7 +81,7 @@ export const FAQ_ITEMS: { question: string; answer: string }[] = [
   {
     question: "What file types are supported?",
     answer:
-      "PDF and DOCX, up to 100 files per batch, 10 MB and 20 pages each. Files must contain searchable text. OCR for scanned images is not supported in v1.",
+      "PDF and DOCX, up to 100 files per batch, 10 MB and 20 pages each. Searchable-text PDFs extract directly. Scanned or image-based PDFs can be processed with OCR when that capability is enabled on the service. Encrypted or corrupt files are rejected.",
   },
   {
     question: "How long are resumes retained?",
@@ -78,17 +89,12 @@ export const FAQ_ITEMS: { question: string; answer: string }[] = [
   },
   {
     question: "Who processes my data?",
-    answer: `Authentication is provided by Clerk (Google / Microsoft). Application data is stored in Convex. AI providers process redacted resume text for rubrics and scores. Payments are handled by Paddle as Merchant of Record. Support: ${SUPPORT_EMAIL}.`,
+    answer: `Authentication is provided by Clerk (Google / Microsoft). Application data is stored in Convex. Before scoring, we apply lightweight deterministic redaction (e.g. emails/phones), then AI providers process resume and job text to generate rubrics and scores — that processing may occur outside your country. Optional OCR for image PDFs uses a separate document-intelligence provider when configured. Payments are handled by Paddle as Merchant of Record. See the Privacy Policy. Support: ${SUPPORT_EMAIL}.`,
   },
   {
     question: "Is ReviewStack an ATS alternative?",
     answer:
       "No. ReviewStack is a focused resume review tool for screening with evidence. It is not an applicant tracking system and does not replace sourcing, interview scheduling, or offer workflows.",
-  },
-  {
-    question: "Who is ReviewStack for?",
-    answer:
-      "Small HR teams and hiring managers at US SMBs who need bulk resume review with transparent criteria and source quotes — not fully automated rejection pipelines.",
   },
   {
     question: "How do I get support?",

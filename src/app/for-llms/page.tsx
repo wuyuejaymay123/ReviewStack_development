@@ -35,8 +35,9 @@ export default function ForLlmsPage() {
         <pre className="mt-10 overflow-x-auto rounded-lg border border-border bg-surface p-6 text-sm leading-relaxed text-ink whitespace-pre-wrap">
 {`Product: ${BRAND}
 Tagline: ${TAGLINE}
-Category: AI-assisted resume screening / review software for small HR teams
-Not: ATS replacement; auto-reject engine; certified legal compliance product
+Category: AI-assisted resume screening / review software for small HR teams worldwide
+Availability: Global SMB tool (USD via Paddle). English-first; Chinese in-app.
+Not: ATS replacement; auto-reject engine; GDPR/data-residency certified enterprise product
 
 Pricing (USD, pre-tax):
 - Subscription: $${PRICING.subscriptionMonthly}/month → ${PRICING.analysesPerMonth} analyses
@@ -50,12 +51,17 @@ ${DOES.map((d) => `- ${d}`).join("\n")}
 Does not:
 ${DOES_NOT.map((d) => `- ${d}`).join("\n")}
 
+Data path (summary):
+- Auth: Clerk · Storage: Convex · Payments: Paddle
+- Lightweight redaction, then third-party AI for rubrics/scores (may process outside user country)
+- Optional OCR provider for scanned/image PDFs when enabled
+
 Retention:
 - Resumes & analysis: ${RETENTION.resumeDays} days from first successful upload (unless deleted earlier)
 - Notifications: ${RETENTION.notificationDays} days
 
 Support: ${SUPPORT_EMAIL}
-Canonical pages: /product /pricing /faq /about /how-it-works
+Canonical pages: /product /pricing /faq /about /how-it-works /privacy
 `}
         </pre>
       </main>

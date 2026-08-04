@@ -93,12 +93,14 @@ export default function LandingPage() {
 
       <section className="mx-auto max-w-5xl px-6 py-14">
         <h2 className="text-2xl font-semibold tracking-tight text-ink">
-          Built for small HR teams
+          Built for small HR teams worldwide
         </h2>
         <p className="mt-3 max-w-2xl text-ink-secondary">
           Screen batches of PDF/DOCX resumes against a shared rubric.{" "}
           ${PRICING.subscriptionMonthly}/month for {PRICING.analysesPerMonth}{" "}
-          analyses — or start with a {PRICING.trialAnalyses}-analysis free trial.
+          analyses — or start with a {PRICING.trialAnalyses}-analysis free
+          trial. Available globally in USD; AI processing uses third-party
+          providers (see Privacy).
         </p>
         <div className="mt-8 grid gap-8 md:grid-cols-2">
           <div>

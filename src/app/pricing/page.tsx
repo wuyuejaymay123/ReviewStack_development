@@ -28,9 +28,9 @@ export default function PricingPage() {
           Pricing
         </h1>
         <p className="mt-3 text-ink-secondary">
-          Mid-price resume review for small HR teams. Humans make the hiring
-          call. Transparent USD pricing — no per-token surcharge inside the
-          20-page file cap.
+          Mid-price resume review for small HR teams worldwide. Humans make the
+          hiring call. Transparent USD pricing via Paddle — no per-token
+          surcharge inside the 20-page file cap.
         </p>
 
         <div className="mt-10 rounded-xl border border-border bg-surface p-8">
