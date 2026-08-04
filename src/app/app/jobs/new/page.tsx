@@ -22,12 +22,14 @@ export default function NewJobPage() {
     e.preventDefault();
     setSaving(true);
     setError(null);
+    let jobPostingId: string | null = null;
     try {
-      const { jobPostingId } = await create({ title, jdText });
+      const created = await create({ title, jdText });
+      jobPostingId = created.jobPostingId;
       setPhase("generating");
       try {
         const result = await Promise.race([
-          generateRubric({ jobPostingId }),
+          generateRubric({ jobPostingId: created.jobPostingId }),
           new Promise<never>((_, reject) =>
             window.setTimeout(
               () => reject(new Error("Rubric generation timed out")),
@@ -36,18 +38,23 @@ export default function NewJobPage() {
           ),
         ]);
         if (result && "ok" in result && result.ok === false) {
-          setError(result.error);
+          // Job exists with fallback criteria — open detail so user sees error
+          router.push(`/app/jobs/${created.jobPostingId}`);
+          return;
         }
-      } catch (genErr) {
-        setError(
-          genErr instanceof Error ? genErr.message : t("jobsNew.failed"),
-        );
+      } catch {
+        // Generation failed/timed out — still open job (draft has generationError)
+        router.push(`/app/jobs/${created.jobPostingId}`);
+        return;
       }
-      router.push(`/app/jobs/${jobPostingId}`);
+      router.push(`/app/jobs/${created.jobPostingId}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("jobsNew.failed"));
       setSaving(false);
       setPhase("form");
+      if (jobPostingId) {
+        router.push(`/app/jobs/${jobPostingId}`);
+      }
     }
   }
 

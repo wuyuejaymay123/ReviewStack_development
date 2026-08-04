@@ -15,4 +15,10 @@ crons.interval(
   internal.screening.sweepStaleBatches,
 );
 
+crons.daily(
+  "sweep expired subscriptions",
+  { hourUTC: 7, minuteUTC: 0 },
+  internal.billing.sweepExpiredSubscriptions,
+);
+
 export default crons;

@@ -168,10 +168,175 @@ export const setStatus = mutation({
       account._id,
       args.jobPostingId,
     );
+
+    if (args.status === "active" && job.status === "archived") {
+      if (account.subscriptionStatus === "trial") {
+        const activeJobs = await ctx.db
+          .query("jobPostings")
+          .withIndex("by_account_and_status", (q) =>
+            q.eq("accountId", account._id).eq("status", "active"),
+          )
+          .collect();
+        if (activeJobs.length >= 1) {
+          throw new Error("Trial accounts are limited to 1 active job");
+        }
+      }
+    }
+
     await ctx.db.patch(job._id, {
       status: args.status,
       updatedAt: Date.now(),
     });
+  },
+});
+
+/** Open a new draft rubric version after a confirmed one (re-run generation). */
+export const startNewRubricVersion = mutation({
+  args: { jobPostingId: v.id("jobPostings") },
+  handler: async (ctx, args) => {
+    const { account } = await requireIdentity(ctx);
+    const now = Date.now();
+    await assertWritesEnabled(ctx);
+    if (!accountCanWrite(account, now)) {
+      throw new Error("Account is read-only");
+    }
+    const job = await assertAccountOwnsJob(
+      ctx,
+      account._id,
+      args.jobPostingId,
+    );
+
+    const confirmed = await ctx.db
+      .query("scoringRubricVersions")
+      .withIndex("by_job_and_status", (q) =>
+        q.eq("jobPostingId", job._id).eq("status", "confirmed"),
+      )
+      .order("desc")
+      .first();
+    if (!confirmed) {
+      throw new Error("Confirm an initial rubric before starting a new version");
+    }
+
+    const existingDraft = await ctx.db
+      .query("scoringRubricVersions")
+      .withIndex("by_job_and_status", (q) =>
+        q.eq("jobPostingId", job._id).eq("status", "draft"),
+      )
+      .order("desc")
+      .first();
+    if (existingDraft) {
+      return { rubricId: existingDraft._id };
+    }
+
+    const jd = await ctx.db
+      .query("jobDescriptionVersions")
+      .withIndex("by_job", (q) => q.eq("jobPostingId", job._id))
+      .order("desc")
+      .first();
+    if (!jd) throw new Error("Job description missing");
+
+    const rubricId = await ctx.db.insert("scoringRubricVersions", {
+      jobPostingId: job._id,
+      accountId: account._id,
+      jobDescriptionVersionId: jd._id,
+      status: "draft",
+      criteria: fallbackCriteria(),
+      modelPolicyVersion: "provisional-v0",
+      generationStatus: "pending",
+      createdAt: now,
+    });
+    await ctx.db.patch(job._id, { updatedAt: now });
+    return { rubricId };
+  },
+});
+
+/** Permanently delete a job and all related resumes / analyses / rubrics. */
+export const deleteJob = mutation({
+  args: {
+    jobPostingId: v.id("jobPostings"),
+    confirmTitle: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const { account } = await requireIdentity(ctx);
+    const job = await assertAccountOwnsJob(
+      ctx,
+      account._id,
+      args.jobPostingId,
+    );
+    if (args.confirmTitle.trim() !== job.title) {
+      throw new Error("Title confirmation does not match");
+    }
+
+    const running = await ctx.db
+      .query("batches")
+      .withIndex("by_job", (q) => q.eq("jobPostingId", job._id))
+      .collect();
+    if (
+      running.some((b) => b.status === "running" || b.status === "queued")
+    ) {
+      throw new Error("Cancel the running batch before deleting this job");
+    }
+
+    const jds = await ctx.db
+      .query("jobDescriptionVersions")
+      .withIndex("by_job", (q) => q.eq("jobPostingId", job._id))
+      .collect();
+    for (const jd of jds) await ctx.db.delete(jd._id);
+
+    const rubrics = await ctx.db
+      .query("scoringRubricVersions")
+      .withIndex("by_job", (q) => q.eq("jobPostingId", job._id))
+      .collect();
+    for (const r of rubrics) await ctx.db.delete(r._id);
+
+    const resumes = await ctx.db
+      .query("resumeFiles")
+      .withIndex("by_job", (q) => q.eq("jobPostingId", job._id))
+      .collect();
+    for (const resume of resumes) {
+      const results = await ctx.db
+        .query("analysisResults")
+        .withIndex("by_resume", (q) => q.eq("resumeFileId", resume._id))
+        .collect();
+      for (const res of results) await ctx.db.delete(res._id);
+      if (resume.contentHash && resume.contentHash !== "pending") {
+        const claims = await ctx.db
+          .query("contentHashClaims")
+          .withIndex("by_job_and_hash", (q) =>
+            q
+              .eq("jobPostingId", job._id)
+              .eq("contentHash", resume.contentHash),
+          )
+          .collect();
+        for (const c of claims) await ctx.db.delete(c._id);
+      }
+      if (resume.storageId) {
+        const claim = await ctx.db
+          .query("uploadClaims")
+          .withIndex("by_storage", (q) =>
+            q.eq("storageId", resume.storageId!),
+          )
+          .unique();
+        if (claim) await ctx.db.delete(claim._id);
+        try {
+          await ctx.storage.delete(resume.storageId);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (resume.extractedTextStorageId) {
+        try {
+          await ctx.storage.delete(resume.extractedTextStorageId);
+        } catch {
+          /* ignore */
+        }
+      }
+      await ctx.db.delete(resume._id);
+    }
+
+    for (const b of running) await ctx.db.delete(b._id);
+    await ctx.db.delete(job._id);
+    return { deleted: true as const };
   },
 });
 
@@ -236,6 +401,7 @@ export const confirmRubric = mutation({
     if (rubric.generationStatus === "pending") {
       throw new Error("Wait for rubric generation to finish before confirming");
     }
+    // Allow confirm after failed generation (fallback criteria) or ready
 
     const weightSum = rubric.criteria.reduce((s, c) => s + c.weight, 0);
     if (Math.round(weightSum) !== 100) {

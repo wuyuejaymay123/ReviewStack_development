@@ -23,8 +23,12 @@ const BATCH_STALE_MS = 45 * 60 * 1000;
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
-    await requireIdentity(ctx);
+    const { account } = await requireIdentity(ctx);
+    const now = Date.now();
     await assertWritesEnabled(ctx);
+    if (!accountCanWrite(account, now)) {
+      throw new Error("Account is read-only");
+    }
     return await ctx.storage.generateUploadUrl();
   },
 });
@@ -34,7 +38,11 @@ export const claimUpload = mutation({
   args: { storageId: v.id("_storage") },
   handler: async (ctx, args) => {
     const { account } = await requireIdentity(ctx);
+    const now = Date.now();
     await assertWritesEnabled(ctx);
+    if (!accountCanWrite(account, now)) {
+      throw new Error("Account is read-only");
+    }
     const existing = await ctx.db
       .query("uploadClaims")
       .withIndex("by_storage", (q) => q.eq("storageId", args.storageId))
@@ -284,6 +292,25 @@ export const startBatch = mutation({
   },
 });
 
+export const runningBatchForJob = query({
+  args: { jobPostingId: v.id("jobPostings") },
+  handler: async (ctx, args) => {
+    const { account } = await requireIdentity(ctx);
+    await assertAccountOwnsJob(ctx, account._id, args.jobPostingId);
+    const running = await ctx.db
+      .query("batches")
+      .withIndex("by_job", (q) => q.eq("jobPostingId", args.jobPostingId))
+      .collect();
+    return (
+      running.find(
+        (b) =>
+          b.accountId === account._id &&
+          (b.status === "running" || b.status === "queued"),
+      ) ?? null
+    );
+  },
+});
+
 export const cancelBatch = mutation({
   args: { batchId: v.id("batches") },
   handler: async (ctx, args) => {
@@ -335,7 +362,10 @@ export const cancelBatch = mutation({
   },
 });
 
-/** Atomically claim contentHash for a Resume File; returns duplicate if taken. */
+/**
+ * Atomically claim contentHash for a Resume File.
+ * Patches the job first so concurrent claims OCC-retry and see each other.
+ */
 export const claimContentHash = internalMutation({
   args: {
     resumeFileId: v.id("resumeFiles"),
@@ -353,6 +383,28 @@ export const claimContentHash = internalMutation({
       resume.status === "failed"
     ) {
       return { outcome: "already_terminal" as const };
+    }
+
+    // Serialize all hash claims for this job via OCC on the job document
+    await ctx.db.patch(resume.jobPostingId, { updatedAt: Date.now() });
+
+    const existingClaim = await ctx.db
+      .query("contentHashClaims")
+      .withIndex("by_job_and_hash", (q) =>
+        q
+          .eq("jobPostingId", resume.jobPostingId)
+          .eq("contentHash", args.contentHash),
+      )
+      .unique();
+    if (existingClaim) {
+      if (existingClaim.resumeFileId === resume._id) {
+        await ctx.db.patch(resume._id, {
+          contentHash: args.contentHash,
+          hashClaimedAt: Date.now(),
+        });
+        return { outcome: "claimed" as const };
+      }
+      return { outcome: "duplicate" as const };
     }
 
     const matches = await ctx.db
@@ -375,6 +427,12 @@ export const claimContentHash = internalMutation({
       return { outcome: "duplicate" as const };
     }
 
+    await ctx.db.insert("contentHashClaims", {
+      jobPostingId: resume.jobPostingId,
+      contentHash: args.contentHash,
+      resumeFileId: resume._id,
+      createdAt: Date.now(),
+    });
     await ctx.db.patch(resume._id, {
       contentHash: args.contentHash,
       hashClaimedAt: Date.now(),
@@ -623,6 +681,177 @@ export const markStatus = internalMutation({
     const resume = await ctx.db.get(args.resumeFileId);
     if (!resume || resume.status === "canceled") return;
     await ctx.db.patch(args.resumeFileId, { status: args.status });
+  },
+});
+
+/** Re-queue a failed resume (consumes 1 analysis). */
+export const retryFailedResume = mutation({
+  args: { resumeFileId: v.id("resumeFiles") },
+  handler: async (ctx, args) => {
+    const { account } = await requireIdentity(ctx);
+    const now = Date.now();
+    await assertWritesEnabled(ctx);
+    if (!accountCanWrite(account, now)) {
+      throw new Error("Account is read-only");
+    }
+
+    const resume = await ctx.db.get(args.resumeFileId);
+    if (!resume || resume.accountId !== account._id) {
+      throw new Error("Resume not found");
+    }
+    if (resume.status !== "failed") {
+      throw new Error("Only failed resumes can be retried");
+    }
+    if (!resume.storageId) {
+      throw new Error("Resume file missing storage");
+    }
+
+    const job = await assertAccountOwnsJob(
+      ctx,
+      account._id,
+      resume.jobPostingId,
+    );
+    if (job.status !== "active") {
+      throw new Error("Archived jobs cannot accept retries");
+    }
+
+    const rubric = await ctx.db
+      .query("scoringRubricVersions")
+      .withIndex("by_job_and_status", (q) =>
+        q.eq("jobPostingId", job._id).eq("status", "confirmed"),
+      )
+      .order("desc")
+      .first();
+    if (!rubric) {
+      throw new Error("Confirm a scoring rubric before retrying");
+    }
+
+    const inFlight = await ctx.db
+      .query("batches")
+      .withIndex("by_account_and_status", (q) =>
+        q.eq("accountId", account._id).eq("status", "running"),
+      )
+      .first();
+    const queued = await ctx.db
+      .query("batches")
+      .withIndex("by_account_and_status", (q) =>
+        q.eq("accountId", account._id).eq("status", "queued"),
+      )
+      .first();
+    if (inFlight || queued) {
+      throw new Error("Another batch is already in progress");
+    }
+
+    if (remainingAnalyses(account) < 1) {
+      throw new Error("No analyses remaining");
+    }
+
+    // Drop prior hash claim so retry can re-claim (or detect a newer duplicate)
+    const priorClaims = await ctx.db
+      .query("contentHashClaims")
+      .withIndex("by_job_and_hash", (q) =>
+        q
+          .eq("jobPostingId", resume.jobPostingId)
+          .eq("contentHash", resume.contentHash),
+      )
+      .collect();
+    for (const c of priorClaims) {
+      if (c.resumeFileId === resume._id) await ctx.db.delete(c._id);
+    }
+
+    const clientRequestId = `retry_${resume._id}_${now}`;
+    const batchId = await ctx.db.insert("batches", {
+      accountId: account._id,
+      jobPostingId: job._id,
+      scoringRubricVersionId: rubric._id,
+      status: "queued",
+      totalFiles: 1,
+      completedFiles: 0,
+      failedFiles: 0,
+      skippedDuplicates: 0,
+      reservedAnalyses: 1,
+      settledAnalyses: 0,
+      clientRequestId,
+      createdAt: now,
+    });
+
+    const { sources } = await reserveAnalyses(ctx, account, 1, batchId);
+    await ctx.db.patch(resume._id, {
+      batchId,
+      status: "uploaded",
+      errorMessage: undefined,
+      contentHash: "pending",
+      hashClaimedAt: undefined,
+      quotaSource: sources[0] as QuotaSource,
+      humanReview: "unreviewed",
+    });
+    await ctx.db.patch(batchId, { status: "running" });
+    await ctx.scheduler.runAfter(0, internal.screeningActions.processResume, {
+      resumeFileId: resume._id,
+    });
+    return { batchId };
+  },
+});
+
+/** Immediately delete one resume + analysis + storage. */
+export const deleteResume = mutation({
+  args: { resumeFileId: v.id("resumeFiles") },
+  handler: async (ctx, args) => {
+    const { account } = await requireIdentity(ctx);
+    const resume = await ctx.db.get(args.resumeFileId);
+    if (!resume || resume.accountId !== account._id) {
+      throw new Error("Resume not found");
+    }
+    if (
+      resume.status === "uploaded" ||
+      resume.status === "parsing" ||
+      resume.status === "parsed" ||
+      resume.status === "scoring"
+    ) {
+      throw new Error("Cancel the batch before deleting an in-progress resume");
+    }
+
+    const results = await ctx.db
+      .query("analysisResults")
+      .withIndex("by_resume", (q) => q.eq("resumeFileId", resume._id))
+      .collect();
+    for (const r of results) await ctx.db.delete(r._id);
+
+    if (resume.contentHash && resume.contentHash !== "pending") {
+      const claims = await ctx.db
+        .query("contentHashClaims")
+        .withIndex("by_job_and_hash", (q) =>
+          q
+            .eq("jobPostingId", resume.jobPostingId)
+            .eq("contentHash", resume.contentHash),
+        )
+        .collect();
+      for (const c of claims) {
+        if (c.resumeFileId === resume._id) await ctx.db.delete(c._id);
+      }
+    }
+
+    if (resume.storageId) {
+      const claim = await ctx.db
+        .query("uploadClaims")
+        .withIndex("by_storage", (q) => q.eq("storageId", resume.storageId!))
+        .unique();
+      if (claim) await ctx.db.delete(claim._id);
+      try {
+        await ctx.storage.delete(resume.storageId);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (resume.extractedTextStorageId) {
+      try {
+        await ctx.storage.delete(resume.extractedTextStorageId);
+      } catch {
+        /* ignore */
+      }
+    }
+    await ctx.db.delete(resume._id);
+    return { deleted: true as const };
   },
 });
 

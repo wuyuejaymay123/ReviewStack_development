@@ -182,7 +182,36 @@ function EnsureAccountInner({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (account === undefined || account === null) {
+  if (account === undefined || (account === null && !ensureAttempted)) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-canvas px-6">
+        <p className="text-sm text-ink-secondary">{t("ensure.preparing")}</p>
+      </main>
+    );
+  }
+
+  if (account === null && ensureAttempted && !ensuring) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-canvas px-6">
+        <div className="max-w-md space-y-3 text-sm text-ink-secondary">
+          <p className="font-medium text-ink">{t("ensure.preparing")}</p>
+          <button
+            type="button"
+            className="rounded-md border border-border px-3 py-2 font-medium text-ink"
+            onClick={() => {
+              setBootError(null);
+              setEnsuring(false);
+              setEnsureAttempted(false);
+            }}
+          >
+            {t("common.retry")}
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  if (account === null) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-canvas px-6">
         <p className="text-sm text-ink-secondary">{t("ensure.preparing")}</p>

@@ -2,6 +2,7 @@
 export type JobListItem = {
   _id: string;
   title: string;
+  status: "active" | "archived";
   hasConfirmedRubric: boolean;
   resumeCount: number;
   unreviewedCount: number;

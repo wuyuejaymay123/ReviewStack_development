@@ -168,12 +168,23 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_storage", ["storageId"]),
 
-  /** Paddle webhook idempotency. */
+  /** Paddle webhook idempotency (inserted only after successful handling). */
   paddleEvents: defineTable({
     eventId: v.string(),
     eventType: v.string(),
     processedAt: v.number(),
   }).index("by_event_id", ["eventId"]),
+
+  /**
+   * Per-job content-hash lock so parallel processResume cannot both score
+   * the same file bytes. Claim mutation also patches the job for OCC.
+   */
+  contentHashClaims: defineTable({
+    jobPostingId: v.id("jobPostings"),
+    contentHash: v.string(),
+    resumeFileId: v.id("resumeFiles"),
+    createdAt: v.number(),
+  }).index("by_job_and_hash", ["jobPostingId", "contentHash"]),
 
   analysisResults: defineTable({
     accountId: v.id("accounts"),

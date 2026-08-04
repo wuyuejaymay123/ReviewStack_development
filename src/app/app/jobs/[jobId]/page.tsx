@@ -35,12 +35,20 @@ export default function JobDetailPage({
   const updateCriterion = useMutation(api.jobs.updateDraftCriterion);
   const confirmRubric = useMutation(api.jobs.confirmRubric);
   const setStatus = useMutation(api.jobs.setStatus);
+  const deleteJob = useMutation(api.jobs.deleteJob);
+  const startNewRubricVersion = useMutation(api.jobs.startNewRubricVersion);
   const generateRubric = useAction(api.rubricActions.generateForJob);
   const generateUploadUrl = useMutation(api.screening.generateUploadUrl);
   const claimUpload = useMutation(api.screening.claimUpload);
   const startBatch = useMutation(api.screening.startBatch);
+  const cancelBatch = useMutation(api.screening.cancelBatch);
+  const retryFailed = useMutation(api.screening.retryFailedResume);
+  const deleteResume = useMutation(api.screening.deleteResume);
   const setHumanReview = useMutation(api.screening.setHumanReview);
   const csvExport = useQuery(api.exports.exportJobCsv, { jobPostingId });
+  const runningBatch = useQuery(api.screening.runningBatchForJob, {
+    jobPostingId,
+  });
 
   const [tab, setTab] = useState<Tab>("rubric");
   const [message, setMessage] = useState<string | null>(null);
@@ -53,8 +61,9 @@ export default function JobDetailPage({
     selected ? { resumeFileId: selected as Id<"resumeFiles"> } : "skip",
   );
 
-  const rubric = data?.confirmedRubric ?? data?.draftRubric;
-  const isDraft = Boolean(data?.draftRubric && !data.confirmedRubric);
+  // Prefer editable draft when a new version is in progress
+  const rubric = data?.draftRubric ?? data?.confirmedRubric;
+  const isDraft = Boolean(data?.draftRubric);
   const weightSum =
     rubric?.criteria.reduce((s: number, c: Criterion) => s + c.weight, 0) ?? 0;
   const confirmed = Boolean(data?.confirmedRubric);
@@ -95,9 +104,43 @@ export default function JobDetailPage({
   async function onRegenerate() {
     setError(null);
     setMessage(t("job.regenMsg"));
-    const result = await generateRubric({ jobPostingId });
-    if (result.ok) setMessage(t("job.regenDone"));
-    else setError(result.error ?? t("job.regenFail"));
+    try {
+      if (confirmed && !data?.draftRubric) {
+        await startNewRubricVersion({ jobPostingId });
+      }
+      const result = await generateRubric({ jobPostingId });
+      if (result.ok) setMessage(t("job.regenDone"));
+      else setError(result.error ?? t("job.regenFail"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("job.regenFail"));
+    }
+  }
+
+  async function onNewRubricVersion() {
+    setError(null);
+    try {
+      await startNewRubricVersion({ jobPostingId });
+      setMessage(t("job.regenMsg"));
+      const result = await generateRubric({ jobPostingId });
+      if (result.ok) setMessage(t("job.regenDone"));
+      else setError(result.error ?? t("job.regenFail"));
+      setTab("rubric");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("job.regenFail"));
+    }
+  }
+
+  async function onDeleteJob() {
+    if (!data) return;
+    const typed = window.prompt(t("job.deleteJobConfirm"));
+    if (typed === null) return;
+    setError(null);
+    try {
+      await deleteJob({ jobPostingId, confirmTitle: typed });
+      window.location.href = "/app/jobs";
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+    }
   }
 
   async function onUpload(files: FileList | null) {
@@ -177,19 +220,46 @@ export default function JobDetailPage({
             >
               {t("job.downloadCsv")}
             </button>
+            {runningBatch ? (
+              <button
+                type="button"
+                onClick={() =>
+                  void cancelBatch({ batchId: runningBatch._id }).then(
+                    () => setMessage(t("job.cancelBatch")),
+                    (err: unknown) =>
+                      setError(
+                        err instanceof Error ? err.message : "Cancel failed",
+                      ),
+                  )
+                }
+                className="rounded-md border border-danger/40 bg-surface px-3 py-2 text-sm font-medium text-danger"
+              >
+                {t("job.cancelBatch")}
+                {` (${runningBatch.completedFiles}/${runningBatch.totalFiles})`}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() =>
                 void setStatus({
                   jobPostingId: data.job._id,
                   status: data.job.status === "active" ? "archived" : "active",
-                })
+                }).catch((err: unknown) =>
+                  setError(err instanceof Error ? err.message : "Status failed"),
+                )
               }
               className="rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium text-ink"
             >
               {data.job.status === "active"
                 ? t("job.archive")
                 : t("job.unarchive")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void onDeleteJob()}
+              className="rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium text-ink-muted"
+            >
+              {t("job.deleteJob")}
             </button>
           </>
         ) : null
@@ -257,6 +327,14 @@ export default function JobDetailPage({
                       {" · "}
                       {t("job.weights", { n: Math.round(weightSum) })}
                     </p>
+                    {data.draftRubric?.generationStatus === "failed" ? (
+                      <p className="mt-1 text-xs text-warning">
+                        {t("job.genFailed")}
+                        {data.draftRubric.generationError
+                          ? ` (${data.draftRubric.generationError})`
+                          : ""}
+                      </p>
+                    ) : null}
                     {data.draftRubric?.warnings?.length ? (
                       <p className="mt-1 text-xs text-warning">
                         {data.draftRubric.warnings.join(" · ")}
@@ -286,7 +364,15 @@ export default function JobDetailPage({
                           {t("job.confirm")}
                         </button>
                       </>
-                    ) : null}
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void onNewRubricVersion()}
+                        className="rounded-md border border-border px-3 py-2 text-sm font-medium text-ink"
+                      >
+                        {t("job.newRubricVersion")}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -359,6 +445,10 @@ export default function JobDetailPage({
                 <p className="text-sm text-ink-secondary">
                   {t("job.confirmFirst")}
                 </p>
+              ) : data.job.status !== "active" ? (
+                <p className="text-sm text-ink-secondary">
+                  {t("job.archivedNoUpload")}
+                </p>
               ) : (
                 <>
                   <h2 className="text-base font-semibold text-ink">
@@ -367,6 +457,14 @@ export default function JobDetailPage({
                   <p className="mt-1 text-sm text-ink-secondary">
                     {t("job.uploadHint")}
                   </p>
+                  {runningBatch ? (
+                    <p className="mt-3 text-sm text-ink">
+                      {t("job.batchProgress", {
+                        done: runningBatch.completedFiles,
+                        total: runningBatch.totalFiles,
+                      })}
+                    </p>
+                  ) : null}
                   <label className="mt-5 flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-border bg-canvas px-6 py-12">
                     <span className="text-sm font-medium text-ink">
                       {uploading ? t("job.uploading") : t("job.drop")}
@@ -375,7 +473,7 @@ export default function JobDetailPage({
                       type="file"
                       accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                       multiple
-                      disabled={uploading}
+                      disabled={uploading || Boolean(runningBatch)}
                       className="mt-3 text-sm"
                       onChange={(e) => void onUpload(e.target.files)}
                     />
@@ -527,6 +625,57 @@ export default function JobDetailPage({
                         {t("job.openFile")}
                       </a>
                     ) : null}
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      {detail.resume.status === "failed" ? (
+                        <button
+                          type="button"
+                          className="rounded-md bg-teal px-3 py-1.5 text-xs font-medium text-white"
+                          onClick={() =>
+                            void retryFailed({
+                              resumeFileId: detail.resume._id,
+                            }).then(
+                              () => setMessage(t("job.retry")),
+                              (err: unknown) =>
+                                setError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Retry failed",
+                                ),
+                            )
+                          }
+                        >
+                          {t("job.retry")}
+                        </button>
+                      ) : null}
+                      {detail.resume.status !== "uploaded" &&
+                      detail.resume.status !== "parsing" &&
+                      detail.resume.status !== "parsed" &&
+                      detail.resume.status !== "scoring" ? (
+                        <button
+                          type="button"
+                          className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-ink-muted"
+                          onClick={() => {
+                            if (!window.confirm(t("job.deleteResume"))) return;
+                            void deleteResume({
+                              resumeFileId: detail.resume._id,
+                            }).then(
+                              () => {
+                                setSelected(null);
+                                setMessage(t("job.deleteResume"));
+                              },
+                              (err: unknown) =>
+                                setError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Delete failed",
+                                ),
+                            );
+                          }}
+                        >
+                          {t("job.deleteResume")}
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 )}
               </aside>

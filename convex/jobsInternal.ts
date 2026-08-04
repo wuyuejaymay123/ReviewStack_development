@@ -19,6 +19,26 @@ export const getForRubricGen = internalQuery({
       throw new Error("Job not found");
     }
 
+    const account = await ctx.db.get(user.accountId);
+    if (!account) throw new Error("Account not found");
+    const now = Date.now();
+    if (account.subscriptionStatus === "trial") {
+      if (account.trialAnalysesRemaining <= 0) {
+        throw new Error("Account is read-only");
+      }
+    } else if (account.subscriptionStatus === "active") {
+      // ok
+    } else if (account.subscriptionStatus === "past_due") {
+      if (
+        account.gracePeriodEndsAt === undefined ||
+        account.gracePeriodEndsAt <= now
+      ) {
+        throw new Error("Account is read-only");
+      }
+    } else {
+      throw new Error("Account is read-only");
+    }
+
     const jd = await ctx.db
       .query("jobDescriptionVersions")
       .withIndex("by_job", (q) => q.eq("jobPostingId", job._id))

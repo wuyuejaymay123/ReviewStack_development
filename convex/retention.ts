@@ -22,7 +22,27 @@ export const sweepExpired = internalMutation({
       for (const r of results) {
         await ctx.db.delete(r._id);
       }
+      if (resume.contentHash && resume.contentHash !== "pending") {
+        const claims = await ctx.db
+          .query("contentHashClaims")
+          .withIndex("by_job_and_hash", (q) =>
+            q
+              .eq("jobPostingId", resume.jobPostingId)
+              .eq("contentHash", resume.contentHash),
+          )
+          .collect();
+        for (const c of claims) {
+          if (c.resumeFileId === resume._id) await ctx.db.delete(c._id);
+        }
+      }
       if (resume.storageId) {
+        const uploadClaim = await ctx.db
+          .query("uploadClaims")
+          .withIndex("by_storage", (q) =>
+            q.eq("storageId", resume.storageId!),
+          )
+          .unique();
+        if (uploadClaim) await ctx.db.delete(uploadClaim._id);
         try {
           await ctx.storage.delete(resume.storageId);
         } catch {

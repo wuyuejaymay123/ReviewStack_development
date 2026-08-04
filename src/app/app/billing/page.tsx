@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { AppShell } from "@/components/AppShell";
 import { api } from "@convex/_generated/api";
 import { useI18n } from "@/lib/i18n/I18nProvider";
@@ -55,15 +55,20 @@ export default function BillingPage() {
   const checkout = useQuery(api.billing.checkoutConfig);
   const account = useQuery(api.accounts.current);
   const linkCustomer = useMutation(api.billing.linkPaddleCustomer);
+  const createPortalUrl = useAction(api.billingActions.createPortalUrl);
 
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const clientToken =
     checkout?.clientToken ??
     process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN ??
     null;
+
+  const isActive = summary?.subscriptionStatus === "active";
+  const isPastDue = summary?.subscriptionStatus === "past_due";
 
   useEffect(() => {
     if (!clientToken) return;
@@ -74,7 +79,8 @@ export default function BillingPage() {
         if (cancelled || !window.Paddle) return;
         window.Paddle.Initialize({
           token: clientToken,
-          environment: checkout?.environment === "production" ? undefined : "sandbox",
+          environment:
+            checkout?.environment === "production" ? undefined : "sandbox",
         });
         if (!cancelled) setReady(true);
       } catch (err) {
@@ -96,13 +102,11 @@ export default function BillingPage() {
         ? checkout?.priceIdSubscription
         : checkout?.priceIdTopup;
     if (!priceId || !window.Paddle || !account) {
-      setError(
-        "Paddle checkout is not configured. Set PADDLE_CLIENT_TOKEN and price IDs in Convex env, and NEXT_PUBLIC_PADDLE_CLIENT_TOKEN locally.",
-      );
+      setError(t("billing.notConfigured"));
       return;
     }
     if (kind === "topup" && summary?.subscriptionStatus !== "active") {
-      setError("Top-ups require an active subscription.");
+      setError(t("billing.topupRequires"));
       return;
     }
     try {
@@ -111,11 +115,23 @@ export default function BillingPage() {
         customer: { email: account.user.email },
         customData: { accountId: account.account.id },
       });
-      setMessage(
-        "Checkout opened. After payment, quota updates when the webhook arrives.",
-      );
+      setMessage(t("billing.checkoutOpened"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Checkout failed");
+    }
+  }
+
+  async function openPortal() {
+    setError(null);
+    setMessage(null);
+    setBusy(true);
+    try {
+      const { url } = await createPortalUrl({});
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Portal failed");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -127,65 +143,76 @@ export default function BillingPage() {
 
         <section className="space-y-3 rounded-lg border border-border bg-surface p-6 text-sm">
           <div className="flex justify-between">
-            <span className="text-ink-muted">Status</span>
+            <span className="text-ink-muted">{t("billing.status")}</span>
             <span className="capitalize font-medium text-ink">
               {summary?.subscriptionStatus ?? "—"}
             </span>
           </div>
           <div className="flex justify-between">
-            <span className="text-ink-muted">Analyses remaining</span>
+            <span className="text-ink-muted">{t("billing.remaining")}</span>
             <span className="tabular-nums font-medium text-ink">
               {summary?.analysesRemaining ?? "—"}
             </span>
           </div>
           <div className="flex justify-between text-xs text-ink-secondary">
             <span>
-              Trial {summary?.trialAnalysesRemaining ?? 0} · Monthly{" "}
-              {summary?.monthlyAnalysesRemaining ?? 0} · Top-up{" "}
-              {summary?.topupAnalysesRemaining ?? 0}
+              {t("billing.buckets", {
+                trial: summary?.trialAnalysesRemaining ?? 0,
+                monthly: summary?.monthlyAnalysesRemaining ?? 0,
+                topup: summary?.topupAnalysesRemaining ?? 0,
+              })}
             </span>
           </div>
         </section>
 
         <section className="space-y-3 rounded-lg border border-border bg-surface p-6">
-          <button
-            type="button"
-            disabled={!ready && Boolean(clientToken)}
-            onClick={() => void openCheckout("subscription")}
-            className="w-full rounded-md bg-teal px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-hover disabled:opacity-60"
-          >
-            {summary?.subscriptionStatus === "active"
-              ? "Manage / renew via Paddle"
-              : "Subscribe — $59/mo"}
-          </button>
+          {isActive || isPastDue ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void openPortal()}
+              className="w-full rounded-md bg-teal px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-hover disabled:opacity-60"
+            >
+              {t("billing.manage")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!ready && Boolean(clientToken)}
+              onClick={() => void openCheckout("subscription")}
+              className="w-full rounded-md bg-teal px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-hover disabled:opacity-60"
+            >
+              {t("billing.subscribe")}
+            </button>
+          )}
           <button
             type="button"
             disabled={summary?.subscriptionStatus !== "active"}
             onClick={() => void openCheckout("topup")}
             className="w-full rounded-md border border-border px-4 py-2.5 text-sm font-medium text-ink disabled:opacity-50"
           >
-            Buy top-up — $19 / 100 analyses
+            {t("billing.topup")}
           </button>
           {!clientToken ? (
             <p className="text-xs text-ink-secondary">
-              Checkout wiring is ready; add Paddle client token and price IDs to
-              enable Live/Sandbox overlays. Webhook:{" "}
-              <code className="text-[11px]">/paddle/webhook</code> on your
-              Convex site URL.
+              {t("billing.notConfigured")}{" "}
+              <code className="text-[11px]">/paddle/webhook</code>
             </p>
-          ) : null}
+          ) : (
+            <p className="text-xs text-ink-secondary">{t("billing.portalHint")}</p>
+          )}
           <a href="/pricing" className="block text-sm font-medium text-teal">
-            View public pricing →
+            {t("billing.viewPricing")}
           </a>
           <button
             type="button"
             className="text-xs text-ink-muted underline"
             onClick={() => {
-              const id = window.prompt("Paste Paddle customer id (optional link)");
+              const id = window.prompt("Paste Paddle customer id");
               if (id) void linkCustomer({ paddleCustomerId: id.trim() });
             }}
           >
-            Link Paddle customer id manually
+            {t("billing.linkCustomer")}
           </button>
         </section>
       </div>

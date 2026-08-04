@@ -1,6 +1,12 @@
 import { v } from "convex/values";
-import { internalMutation, mutation, query } from "./_generated/server";
+import {
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+} from "./_generated/server";
 import { requireIdentity, remainingAnalyses } from "./lib/auth";
+import type { Id } from "./_generated/dataModel";
 
 const MONTHLY_GRANT = 500;
 const TOPUP_GRANT = 100;
@@ -18,6 +24,7 @@ export const summary = query({
       currentPeriodEnd: account.currentPeriodEnd,
       gracePeriodEndsAt: account.gracePeriodEndsAt,
       paddleCustomerId: account.paddleCustomerId,
+      paddleSubscriptionId: account.paddleSubscriptionId,
       hasPaddle: Boolean(process.env.PADDLE_CLIENT_TOKEN),
       prices: {
         subscriptionUsd: 59,
@@ -39,11 +46,43 @@ export const checkoutConfig = query({
       priceIdTopup: process.env.PADDLE_PRICE_TOPUP ?? null,
       environment:
         process.env.PADDLE_ENV === "production" ? "production" : "sandbox",
+      portalConfigured: Boolean(process.env.PADDLE_API_KEY),
     };
   },
 });
 
-/** Returns false if event was already processed (idempotent). */
+export const hasWebhookEvent = internalQuery({
+  args: { eventId: v.string() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("paddleEvents")
+      .withIndex("by_event_id", (q) => q.eq("eventId", args.eventId))
+      .unique();
+    return existing !== null;
+  },
+});
+
+/** Record only after handler success — enables webhook retries on failure. */
+export const recordWebhookEvent = internalMutation({
+  args: {
+    eventId: v.string(),
+    eventType: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("paddleEvents")
+      .withIndex("by_event_id", (q) => q.eq("eventId", args.eventId))
+      .unique();
+    if (existing) return;
+    await ctx.db.insert("paddleEvents", {
+      eventId: args.eventId,
+      eventType: args.eventType,
+      processedAt: Date.now(),
+    });
+  },
+});
+
+/** @deprecated Prefer hasWebhookEvent + recordWebhookEvent */
 export const beginWebhookEvent = internalMutation({
   args: {
     eventId: v.string(),
@@ -64,19 +103,54 @@ export const beginWebhookEvent = internalMutation({
   },
 });
 
+function resolveAccountId(
+  accountId: Id<"accounts"> | undefined,
+): Id<"accounts"> | null {
+  return accountId ?? null;
+}
+
 export const applySubscriptionActive = internalMutation({
   args: {
     paddleCustomerId: v.string(),
     paddleSubscriptionId: v.string(),
     currentPeriodEnd: v.optional(v.number()),
     accountId: v.optional(v.id("accounts")),
-    /** Only true for activated/created — not every subscription.updated */
+    /** Only true for activated/created/renewal charges — not every subscription.updated */
     grantMonthly: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    let account = args.accountId
-      ? await ctx.db.get(args.accountId)
-      : null;
+    let account = null;
+    const requestedId = resolveAccountId(args.accountId);
+
+    if (requestedId) {
+      const byCustom = await ctx.db.get(requestedId);
+      if (byCustom) {
+        // Reject hijack: custom_data.accountId must not steal another customer's link
+        if (
+          byCustom.paddleCustomerId &&
+          args.paddleCustomerId &&
+          byCustom.paddleCustomerId !== args.paddleCustomerId
+        ) {
+          throw new Error(
+            "custom_data.accountId does not match linked Paddle customer",
+          );
+        }
+        // If customer already linked to a different account, ignore custom_data
+        if (args.paddleCustomerId) {
+          const all = await ctx.db.query("accounts").collect();
+          const byCustomer = all.find(
+            (a) => a.paddleCustomerId === args.paddleCustomerId,
+          );
+          if (byCustomer && byCustomer._id !== byCustom._id) {
+            throw new Error(
+              "Paddle customer already linked to a different account",
+            );
+          }
+        }
+        account = byCustom;
+      }
+    }
+
     if (!account && args.paddleCustomerId) {
       const all = await ctx.db.query("accounts").collect();
       account =
@@ -86,15 +160,17 @@ export const applySubscriptionActive = internalMutation({
       throw new Error("Account not found for Paddle customer");
     }
 
-    const grantMonthly = args.grantMonthly !== false;
+    const grantMonthly = args.grantMonthly === true;
     const patch: Record<string, unknown> = {
       subscriptionStatus: "active",
       paddleCustomerId: args.paddleCustomerId || account.paddleCustomerId,
       paddleSubscriptionId: args.paddleSubscriptionId,
-      currentPeriodEnd: args.currentPeriodEnd,
       gracePeriodEndsAt: undefined,
       trialAnalysesRemaining: 0,
     };
+    if (args.currentPeriodEnd !== undefined) {
+      patch.currentPeriodEnd = args.currentPeriodEnd;
+    }
     if (grantMonthly) {
       patch.monthlyAnalysesRemaining = MONTHLY_GRANT;
     }
@@ -110,6 +186,46 @@ export const applySubscriptionActive = internalMutation({
         createdAt: Date.now(),
       });
     }
+  },
+});
+
+/**
+ * Renewal grant that only fires when the account is already subscribed.
+ * Avoids double-granting on the first checkout transaction in sandbox.
+ */
+export const applySubscriptionRenewal = internalMutation({
+  args: {
+    paddleCustomerId: v.string(),
+    paddleSubscriptionId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const all = await ctx.db.query("accounts").collect();
+    const account = all.find(
+      (a) => a.paddleCustomerId === args.paddleCustomerId,
+    );
+    if (!account) throw new Error("Account not found for Paddle customer");
+    if (
+      account.subscriptionStatus !== "active" &&
+      account.subscriptionStatus !== "past_due"
+    ) {
+      // First purchase — wait for subscription.activated
+      return;
+    }
+    await ctx.db.patch(account._id, {
+      subscriptionStatus: "active",
+      paddleSubscriptionId: args.paddleSubscriptionId,
+      monthlyAnalysesRemaining: MONTHLY_GRANT,
+      gracePeriodEndsAt: undefined,
+      trialAnalysesRemaining: 0,
+    });
+    await ctx.db.insert("quotaLedger", {
+      accountId: account._id,
+      kind: "grant_monthly",
+      amount: MONTHLY_GRANT,
+      source: "monthly",
+      note: "Subscription renewed",
+      createdAt: Date.now(),
+    });
   },
 });
 
@@ -154,6 +270,35 @@ export const applyCanceled = internalMutation({
       subscriptionStatus: "canceled",
       gracePeriodEndsAt: undefined,
     });
+  },
+});
+
+/** Mark past_due after grace, and canceled after period end, as expired. */
+export const sweepExpiredSubscriptions = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const all = await ctx.db.query("accounts").collect();
+    for (const account of all) {
+      if (
+        account.subscriptionStatus === "past_due" &&
+        account.gracePeriodEndsAt !== undefined &&
+        account.gracePeriodEndsAt <= now
+      ) {
+        await ctx.db.patch(account._id, {
+          subscriptionStatus: "expired",
+          gracePeriodEndsAt: undefined,
+        });
+      } else if (
+        account.subscriptionStatus === "canceled" &&
+        account.currentPeriodEnd !== undefined &&
+        account.currentPeriodEnd <= now
+      ) {
+        await ctx.db.patch(account._id, {
+          subscriptionStatus: "expired",
+        });
+      }
+    }
   },
 });
 
