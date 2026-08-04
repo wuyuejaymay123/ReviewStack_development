@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useMemo, useState } from "react";
+import { use, useMemo, useState, type DragEvent } from "react";
 import Link from "next/link";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { AppShell } from "@/components/AppShell";
@@ -54,6 +54,7 @@ export default function JobDetailPage({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const detail = useQuery(
@@ -143,24 +144,46 @@ export default function JobDetailPage({
     }
   }
 
-  async function onUpload(files: FileList | null) {
-    if (!files?.length) return;
-    const list = Array.from(files);
-    if (list.length > 100) {
-      setError("Max 100 files per batch — extra files were not included.");
-    }
-    const picked = list.slice(0, 100);
-    for (const file of picked) {
-      if (file.size > 10 * 1024 * 1024) {
-        setError(`${file.name} exceeds 10 MB`);
-        return;
-      }
+  function filterResumeFiles(files: File[]): File[] | null {
+    const allowed: File[] = [];
+    for (const file of files) {
       const lower = file.name.toLowerCase();
       if (!lower.endsWith(".pdf") && !lower.endsWith(".docx")) {
-        setError(`${file.name}: only PDF and DOCX are supported`);
-        return;
+        setError(t("job.rejectType", { name: file.name }));
+        return null;
       }
+      if (file.size > 10 * 1024 * 1024) {
+        setError(t("job.rejectSize", { name: file.name }));
+        return null;
+      }
+      // Empty name / zero-size often means a folder was dropped on some OS
+      if (!file.size && !file.type) {
+        setError(t("job.rejectFolder"));
+        return null;
+      }
+      allowed.push(file);
     }
+    if (allowed.length === 0) {
+      setError(t("job.rejectEmpty"));
+      return null;
+    }
+    if (allowed.length > 100) {
+      setError("Max 100 files per batch — extra files were not included.");
+      return allowed.slice(0, 100);
+    }
+    return allowed;
+  }
+
+  async function onUpload(files: FileList | File[] | null) {
+    if (!files || (files as FileList).length === 0) return;
+    if (runningBatch) {
+      setError(t("job.waitBatch"));
+      return;
+    }
+    const list = Array.from(files as ArrayLike<File>);
+    const picked = filterResumeFiles(list);
+    if (!picked) return;
+
     setUploading(true);
     setError(null);
     try {
@@ -192,6 +215,34 @@ export default function JobDetailPage({
     } finally {
       setUploading(false);
     }
+  }
+
+  async function onDropFiles(e: DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOver(false);
+    if (uploading || runningBatch) {
+      setError(t("job.waitBatch"));
+      return;
+    }
+
+    const items = e.dataTransfer.items;
+    if (items?.length) {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const entry =
+          typeof item.webkitGetAsEntry === "function"
+            ? item.webkitGetAsEntry()
+            : null;
+        if (entry?.isDirectory) {
+          setError(t("job.rejectFolder"));
+          return;
+        }
+      }
+    }
+
+    const files = Array.from(e.dataTransfer.files ?? []);
+    await onUpload(files);
   }
 
   return (
@@ -465,17 +516,49 @@ export default function JobDetailPage({
                       })}
                     </p>
                   ) : null}
-                  <label className="mt-5 flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-border bg-canvas px-6 py-12">
+                  <label
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!uploading && !runningBatch) setDragOver(true);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!uploading && !runningBatch) setDragOver(true);
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDragOver(false);
+                    }}
+                    onDrop={(e) => void onDropFiles(e)}
+                    className={`mt-5 flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-6 py-12 ${
+                      dragOver
+                        ? "border-teal bg-teal-soft/40"
+                        : "border-border bg-canvas"
+                    } ${uploading || runningBatch ? "opacity-60" : ""}`}
+                  >
                     <span className="text-sm font-medium text-ink">
-                      {uploading ? t("job.uploading") : t("job.drop")}
+                      {uploading
+                        ? t("job.uploading")
+                        : dragOver
+                          ? t("job.dropActive")
+                          : t("job.drop")}
+                    </span>
+                    <span className="mt-2 text-xs text-ink-muted">
+                      {t("job.uploadHint")}
                     </span>
                     <input
                       type="file"
                       accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                       multiple
                       disabled={uploading || Boolean(runningBatch)}
-                      className="mt-3 text-sm"
-                      onChange={(e) => void onUpload(e.target.files)}
+                      className="mt-4 text-sm"
+                      onChange={(e) => {
+                        void onUpload(e.target.files);
+                        e.target.value = "";
+                      }}
                     />
                   </label>
                 </>
