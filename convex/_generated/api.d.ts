@@ -19,6 +19,7 @@ import type * as jobs from "../jobs.js";
 import type * as jobsInternal from "../jobsInternal.js";
 import type * as lib_aiProvider from "../lib/aiProvider.js";
 import type * as lib_auth from "../lib/auth.js";
+import type * as lib_contentHashClaim from "../lib/contentHashClaim.js";
 import type * as lib_jsonParse from "../lib/jsonParse.js";
 import type * as lib_ocr from "../lib/ocr.js";
 import type * as lib_paddleSignature from "../lib/paddleSignature.js";
@@ -55,6 +56,7 @@ declare const fullApi: ApiFromModules<{
   jobsInternal: typeof jobsInternal;
   "lib/aiProvider": typeof lib_aiProvider;
   "lib/auth": typeof lib_auth;
+  "lib/contentHashClaim": typeof lib_contentHashClaim;
   "lib/jsonParse": typeof lib_jsonParse;
   "lib/ocr": typeof lib_ocr;
   "lib/paddleSignature": typeof lib_paddleSignature;
