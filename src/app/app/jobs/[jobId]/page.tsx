@@ -7,6 +7,7 @@ import { AppShell } from "@/components/AppShell";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { useI18n } from "@/lib/i18n/I18nProvider";
+import { pickResumeFilesForBatch } from "@/lib/resumeUploadFilter";
 import type { CandidateRow } from "@/lib/uiTypes";
 
 type Tab = "rubric" | "candidates" | "upload";
@@ -46,9 +47,14 @@ export default function JobDetailPage({
   const deleteResume = useMutation(api.screening.deleteResume);
   const setHumanReview = useMutation(api.screening.setHumanReview);
   const csvExport = useQuery(api.exports.exportJobCsv, { jobPostingId });
-  const runningBatch = useQuery(api.screening.runningBatchForJob, {
+  const runningBatchForJob = useQuery(api.screening.runningBatchForJob, {
     jobPostingId,
   });
+  const runningBatchForAccount = useQuery(
+    api.screening.runningBatchForAccount,
+    {},
+  );
+  const runningBatch = runningBatchForJob ?? runningBatchForAccount;
 
   const [tab, setTab] = useState<Tab>("rubric");
   const [message, setMessage] = useState<string | null>(null);
@@ -145,33 +151,23 @@ export default function JobDetailPage({
   }
 
   function filterResumeFiles(files: File[]): File[] | null {
-    const allowed: File[] = [];
-    for (const file of files) {
-      const lower = file.name.toLowerCase();
-      if (!lower.endsWith(".pdf") && !lower.endsWith(".docx")) {
-        setError(t("job.rejectType", { name: file.name }));
-        return null;
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        setError(t("job.rejectSize", { name: file.name }));
-        return null;
-      }
-      // Empty name / zero-size often means a folder was dropped on some OS
-      if (!file.size && !file.type) {
-        setError(t("job.rejectFolder"));
-        return null;
-      }
-      allowed.push(file);
-    }
-    if (allowed.length === 0) {
-      setError(t("job.rejectEmpty"));
+    const picked = pickResumeFilesForBatch(
+      files.map((f) => ({ name: f.name, size: f.size, type: f.type })),
+    );
+    if (!picked.ok) {
+      setError(t(picked.errorKey, picked.errorParams ?? {}));
       return null;
     }
-    if (allowed.length > 100) {
-      setError("Max 100 files per batch — extra files were not included.");
-      return allowed.slice(0, 100);
+    // Preserve original File objects in the same order
+    const byKey = new Map(
+      files.map((f) => [`${f.name}:${f.size}:${f.type}`, f]),
+    );
+    const out: File[] = [];
+    for (const meta of picked.files) {
+      const file = byKey.get(`${meta.name}:${meta.size}:${meta.type}`);
+      if (file) out.push(file);
     }
-    return allowed;
+    return out;
   }
 
   async function onUpload(files: FileList | File[] | null) {
@@ -185,6 +181,7 @@ export default function JobDetailPage({
     if (!picked) return;
 
     setUploading(true);
+    // Keep validation errors from filterResumeFiles; clear only after accept
     setError(null);
     try {
       const uploaded: Array<{

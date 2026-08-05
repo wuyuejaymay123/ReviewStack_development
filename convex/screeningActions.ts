@@ -12,7 +12,7 @@ import {
 import { parseModelJson } from "./lib/jsonParse";
 import {
   computeTotalScore,
-  quoteExistsInSource,
+  filterEvidenceQuotes,
   redactResumeText,
 } from "./lib/scoring";
 import {
@@ -247,10 +247,7 @@ Rules:
       }>(completion.content);
 
       const criteriaOut = parsed.criteria.map((c) => {
-        const quotes = (c.quotes ?? [])
-          .map((q) => q.trim())
-          .filter((q) => q && quoteExistsInSource(q, text))
-          .slice(0, 2);
+        const quotes = filterEvidenceQuotes(c.quotes ?? [], text, redacted);
         return {
           criterionId: c.criterionId,
           rating: Math.min(4, Math.max(0, Math.round(c.rating))),

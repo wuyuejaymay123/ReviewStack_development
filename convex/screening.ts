@@ -14,6 +14,30 @@ import {
   type QuotaSource,
 } from "./lib/quota";
 import { assertWritesEnabled } from "./lib/platform";
+import { claimOutcomeForExistingOwner } from "./lib/contentHashClaim";
+import { scoredCriteriaComplete } from "./lib/scoring";
+import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+
+async function releaseHashClaimForResume(
+  ctx: MutationCtx,
+  resume: Doc<"resumeFiles">,
+) {
+  if (!resume.contentHash || resume.contentHash === "pending") return;
+  const claims = await ctx.db
+    .query("contentHashClaims")
+    .withIndex("by_job_and_hash", (q) =>
+      q
+        .eq("jobPostingId", resume.jobPostingId)
+        .eq("contentHash", resume.contentHash),
+    )
+    .collect();
+  for (const c of claims) {
+    if (c.resumeFileId === resume._id) {
+      await ctx.db.delete(c._id);
+    }
+  }
+}
 
 const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_FILES = 100;
@@ -311,6 +335,27 @@ export const runningBatchForJob = query({
   },
 });
 
+/** Account-level in-progress batch (server allows only one at a time). */
+export const runningBatchForAccount = query({
+  args: {},
+  handler: async (ctx) => {
+    const { account } = await requireIdentity(ctx);
+    const running = await ctx.db
+      .query("batches")
+      .withIndex("by_account_and_status", (q) =>
+        q.eq("accountId", account._id).eq("status", "running"),
+      )
+      .first();
+    if (running) return running;
+    return await ctx.db
+      .query("batches")
+      .withIndex("by_account_and_status", (q) =>
+        q.eq("accountId", account._id).eq("status", "queued"),
+      )
+      .first();
+  },
+});
+
 export const cancelBatch = mutation({
   args: { batchId: v.id("batches") },
   handler: async (ctx, args) => {
@@ -339,6 +384,10 @@ export const cancelBatch = mutation({
         await ctx.db.patch(r._id, {
           status: "canceled",
           errorMessage: "Batch canceled",
+        });
+        await releaseHashClaimForResume(ctx, {
+          ...r,
+          status: "canceled",
         });
         const source: QuotaSource =
           r.quotaSource ??
@@ -397,14 +446,24 @@ export const claimContentHash = internalMutation({
       )
       .unique();
     if (existingClaim) {
-      if (existingClaim.resumeFileId === resume._id) {
+      const owner = await ctx.db.get(existingClaim.resumeFileId);
+      const outcome = claimOutcomeForExistingOwner({
+        existingResumeId: existingClaim.resumeFileId,
+        claimantResumeId: resume._id,
+        ownerStatus: owner?.status ?? null,
+      });
+      if (outcome === "idempotent") {
         await ctx.db.patch(resume._id, {
           contentHash: args.contentHash,
           hashClaimedAt: Date.now(),
         });
         return { outcome: "claimed" as const };
       }
-      return { outcome: "duplicate" as const };
+      if (outcome === "duplicate") {
+        return { outcome: "duplicate" as const };
+      }
+      // Terminal owner — free the hash for reclaim
+      await ctx.db.delete(existingClaim._id);
     }
 
     const matches = await ctx.db
@@ -534,6 +593,11 @@ export const onResumeTerminal = internalMutation({
         contentHash: args.contentHash ?? resume.contentHash,
         pageCount: args.pageCount,
       });
+      await releaseHashClaimForResume(ctx, {
+        ...resume,
+        contentHash: args.contentHash ?? resume.contentHash,
+        status: "failed",
+      });
       await releaseOneAnalysis(
         ctx,
         account._id,
@@ -556,6 +620,11 @@ export const onResumeTerminal = internalMutation({
           errorMessage: "Batch canceled",
           contentHash: args.contentHash ?? resume.contentHash,
         });
+        await releaseHashClaimForResume(ctx, {
+          ...resume,
+          contentHash: args.contentHash ?? resume.contentHash,
+          status: "canceled",
+        });
         await releaseOneAnalysis(
           ctx,
           account._id,
@@ -572,11 +641,21 @@ export const onResumeTerminal = internalMutation({
       const criteria = args.result.criteria.filter((c) =>
         allowed.has(c.criterionId),
       );
-      if (criteria.length === 0 && (rubric?.criteria.length ?? 0) > 0) {
+      const rubricIds = rubric?.criteria.map((c) => c.id) ?? [];
+      const incomplete = !scoredCriteriaComplete(
+        rubricIds,
+        criteria.map((c) => c.criterionId),
+      );
+      if (incomplete) {
         await ctx.db.patch(resume._id, {
           status: "failed",
-          errorMessage: "Model returned no valid criterion scores",
+          errorMessage: "Model returned incomplete criterion scores",
           contentHash: args.contentHash ?? resume.contentHash,
+        });
+        await releaseHashClaimForResume(ctx, {
+          ...resume,
+          contentHash: args.contentHash ?? resume.contentHash,
+          status: "failed",
         });
         await releaseOneAnalysis(
           ctx,

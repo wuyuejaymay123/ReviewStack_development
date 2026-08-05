@@ -6,10 +6,13 @@ export function redactResumeText(input: string): string {
     /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
     "[EMAIL]",
   );
-  // Phone-like
+  // Phone-like (skip YYYY-YYYY employment ranges)
   text = text.replace(
     /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)?\d{3,4}[\s.-]?\d{4}/g,
-    "[PHONE]",
+    (match) =>
+      /^(?:19|20)\d{2}\s*[-./]\s*(?:19|20)\d{2}$/.test(match.trim())
+        ? match
+        : "[PHONE]",
   );
   // Likely DOB patterns
   text = text.replace(
@@ -34,6 +37,34 @@ export function quoteExistsInSource(quote: string, source: string): boolean {
   const norm = (s: string) =>
     s.toLowerCase().replace(/\s+/g, " ").trim();
   return norm(source).includes(norm(quote));
+}
+
+/** Accept quotes that appear in raw or redacted text (model sees redacted). */
+export function filterEvidenceQuotes(
+  quotes: string[],
+  sourceText: string,
+  redactedText: string,
+  max = 2,
+): string[] {
+  return quotes
+    .map((q) => q.trim())
+    .filter(
+      (q) =>
+        Boolean(q) &&
+        (quoteExistsInSource(q, sourceText) ||
+          quoteExistsInSource(q, redactedText)),
+    )
+    .slice(0, max);
+}
+
+/** Every rubric criterion must have a scored row with a matching id. */
+export function scoredCriteriaComplete(
+  rubricCriterionIds: string[],
+  scoredCriterionIds: string[],
+): boolean {
+  if (rubricCriterionIds.length === 0) return false;
+  const scored = new Set(scoredCriterionIds);
+  return rubricCriterionIds.every((id) => scored.has(id));
 }
 
 export function computeTotalScore(
