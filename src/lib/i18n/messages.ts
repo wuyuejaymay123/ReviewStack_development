@@ -169,7 +169,7 @@ const en: Dict = {
   "billing.notConfigured":
     "Checkout wiring is ready; add Paddle tokens to enable overlays.",
   "billing.checkoutOpened":
-    "Checkout opened. Quota updates when the webhook arrives.",
+    "Checkout opened. Your plan updates automatically after payment.",
   "billing.topupRequires": "Top-ups require an active subscription.",
   "billing.buckets": "Trial {trial} · Monthly {monthly} · Top-up {topup}",
   "billing.linkCustomer": "Link Paddle customer id manually",
@@ -377,7 +377,7 @@ const zh: Dict = {
   "billing.topup": "购买加油包 — $19 / 100 次",
   "billing.viewPricing": "查看公开定价 →",
   "billing.notConfigured": "结账已接线；配置 Paddle 令牌后可启用支付浮层。",
-  "billing.checkoutOpened": "结账已打开。Webhook 到达后会更新额度。",
+  "billing.checkoutOpened": "结账已打开。付款成功后会自动更新套餐。",
   "billing.topupRequires": "加油包需要有效订阅。",
   "billing.buckets": "试用 {trial} · 月度 {monthly} · 加油包 {topup}",
   "billing.linkCustomer": "手动关联 Paddle customer id",

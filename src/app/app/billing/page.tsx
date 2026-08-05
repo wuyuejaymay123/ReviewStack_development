@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useQuery } from "convex/react";
 import { AppShell } from "@/components/AppShell";
 import { api } from "@convex/_generated/api";
 import { useI18n } from "@/lib/i18n/I18nProvider";
@@ -55,7 +55,6 @@ export default function BillingPage() {
   const summary = useQuery(api.billing.summary);
   const checkout = useQuery(api.billing.checkoutConfig);
   const account = useQuery(api.accounts.current);
-  const linkCustomer = useMutation(api.billing.linkPaddleCustomer);
   const createPortalUrl = useAction(api.billingActions.createPortalUrl);
 
   const [ready, setReady] = useState(false);
@@ -196,25 +195,12 @@ export default function BillingPage() {
           </button>
           {!clientToken ? (
             <p className="text-xs text-ink-secondary">
-              {t("billing.notConfigured")}{" "}
-              <code className="text-[11px]">/paddle/webhook</code>
+              {t("billing.notConfigured")}
             </p>
-          ) : (
-            <p className="text-xs text-ink-secondary">{t("billing.portalHint")}</p>
-          )}
+          ) : null}
           <a href="/pricing" className="block text-sm font-medium text-teal">
             {t("billing.viewPricing")}
           </a>
-          <button
-            type="button"
-            className="text-xs text-ink-muted underline"
-            onClick={() => {
-              const id = window.prompt("Paste Paddle customer id");
-              if (id) void linkCustomer({ paddleCustomerId: id.trim() });
-            }}
-          >
-            {t("billing.linkCustomer")}
-          </button>
         </section>
       </div>
     </AppShell>
