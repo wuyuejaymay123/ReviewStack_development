@@ -15,7 +15,8 @@ type PaddleCheckout = {
 };
 
 type PaddleGlobal = {
-  Initialize: (opts: { token: string; environment?: string }) => void;
+  Environment?: { set: (env: "sandbox" | "production") => void };
+  Initialize: (opts: { token: string }) => void;
   Checkout: PaddleCheckout;
 };
 
@@ -77,11 +78,11 @@ export default function BillingPage() {
       try {
         await loadPaddleScript();
         if (cancelled || !window.Paddle) return;
-        window.Paddle.Initialize({
-          token: clientToken,
-          environment:
-            checkout?.environment === "production" ? undefined : "sandbox",
-        });
+        // Paddle.js v2: environment is set separately, not via Initialize()
+        if (checkout?.environment !== "production") {
+          window.Paddle.Environment?.set("sandbox");
+        }
+        window.Paddle.Initialize({ token: clientToken });
         if (!cancelled) setReady(true);
       } catch (err) {
         if (!cancelled) {
