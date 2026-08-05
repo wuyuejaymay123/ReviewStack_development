@@ -554,7 +554,7 @@ export default function JobDetailPage({
                       accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                       multiple
                       disabled={uploading || Boolean(runningBatch)}
-                      className="mt-4 text-sm"
+                      className="sr-only"
                       onChange={(e) => {
                         void onUpload(e.target.files);
                         e.target.value = "";
