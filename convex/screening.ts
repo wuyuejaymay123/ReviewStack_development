@@ -16,6 +16,11 @@ import {
 import { assertWritesEnabled } from "./lib/platform";
 import { claimOutcomeForExistingOwner } from "./lib/contentHashClaim";
 import { scoredCriteriaComplete } from "./lib/scoring";
+import {
+  cancelShouldReleaseQuota,
+  isResumeQuotaFinalized,
+  quotaActionForResumeTerminal,
+} from "./lib/quotaLifecycle";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 
@@ -389,17 +394,21 @@ export const cancelBatch = mutation({
           ...r,
           status: "canceled",
         });
-        const source: QuotaSource =
-          r.quotaSource ??
-          (account.subscriptionStatus === "trial" ? "trial" : "monthly");
-        await releaseOneAnalysis(
-          ctx,
-          account._id,
-          batch._id,
-          r._id,
-          source,
-        );
-        released += 1;
+        // In-flight parsing/scoring may still finish AI — defer quota to terminal.
+        // Only refund immediately when work never started.
+        if (cancelShouldReleaseQuota(r.status)) {
+          const source: QuotaSource =
+            r.quotaSource ??
+            (account.subscriptionStatus === "trial" ? "trial" : "monthly");
+          await releaseOneAnalysis(
+            ctx,
+            account._id,
+            batch._id,
+            r._id,
+            source,
+          );
+          released += 1;
+        }
       }
     }
 
@@ -545,15 +554,8 @@ export const onResumeTerminal = internalMutation({
   handler: async (ctx, args) => {
     const resume = await ctx.db.get(args.resumeFileId);
     if (!resume || !resume.batchId) return;
-    if (resume.status === "canceled") {
-      // Already released on cancel — do not settle or double-release
-      return;
-    }
-    if (
-      resume.status === "scored" ||
-      resume.status === "failed" ||
-      resume.status === "duplicate"
-    ) {
+    // scored/failed/duplicate are final. canceled may still receive in-flight AI.
+    if (isResumeQuotaFinalized(resume.status)) {
       return;
     }
 
@@ -572,13 +574,20 @@ export const onResumeTerminal = internalMutation({
         contentHash: args.contentHash ?? resume.contentHash,
         errorMessage: "Duplicate of an existing resume in this job",
       });
-      await releaseOneAnalysis(
-        ctx,
-        account._id,
-        batch._id,
-        resume._id,
-        source,
-      );
+      const action = quotaActionForResumeTerminal({
+        outcome: "duplicate",
+        scoredComplete: false,
+        resumeAlreadyFinalized: false,
+      });
+      if (action === "release") {
+        await releaseOneAnalysis(
+          ctx,
+          account._id,
+          batch._id,
+          resume._id,
+          source,
+        );
+      }
       const b = await ctx.db.get(batch._id);
       if (b) {
         await ctx.db.patch(batch._id, {
@@ -587,8 +596,12 @@ export const onResumeTerminal = internalMutation({
         });
       }
     } else if (args.outcome === "failed") {
+      const nextStatus =
+        resume.status === "canceled" || batch.status === "canceled"
+          ? ("canceled" as const)
+          : ("failed" as const);
       await ctx.db.patch(resume._id, {
-        status: "failed",
+        status: nextStatus,
         errorMessage: args.errorMessage ?? "Processing failed",
         contentHash: args.contentHash ?? resume.contentHash,
         pageCount: args.pageCount,
@@ -596,35 +609,14 @@ export const onResumeTerminal = internalMutation({
       await releaseHashClaimForResume(ctx, {
         ...resume,
         contentHash: args.contentHash ?? resume.contentHash,
-        status: "failed",
+        status: nextStatus,
       });
-      await releaseOneAnalysis(
-        ctx,
-        account._id,
-        batch._id,
-        resume._id,
-        source,
-      );
-      const b = await ctx.db.get(batch._id);
-      if (b) {
-        await ctx.db.patch(batch._id, {
-          failedFiles: b.failedFiles + 1,
-          completedFiles: b.completedFiles + 1,
-        });
-      }
-    } else if (args.outcome === "scored" && args.result) {
-      // If batch was canceled mid-flight, treat as canceled release
-      if (batch.status === "canceled") {
-        await ctx.db.patch(resume._id, {
-          status: "canceled",
-          errorMessage: "Batch canceled",
-          contentHash: args.contentHash ?? resume.contentHash,
-        });
-        await releaseHashClaimForResume(ctx, {
-          ...resume,
-          contentHash: args.contentHash ?? resume.contentHash,
-          status: "canceled",
-        });
+      const action = quotaActionForResumeTerminal({
+        outcome: "failed",
+        scoredComplete: false,
+        resumeAlreadyFinalized: false,
+      });
+      if (action === "release") {
         await releaseOneAnalysis(
           ctx,
           account._id,
@@ -632,9 +624,19 @@ export const onResumeTerminal = internalMutation({
           resume._id,
           source,
         );
-        return;
       }
-
+      const b = await ctx.db.get(batch._id);
+      if (b && nextStatus === "failed") {
+        await ctx.db.patch(batch._id, {
+          failedFiles: b.failedFiles + 1,
+          completedFiles: b.completedFiles + 1,
+        });
+      } else if (b && nextStatus === "canceled") {
+        await ctx.db.patch(batch._id, {
+          completedFiles: b.completedFiles + 1,
+        });
+      }
+    } else if (args.outcome === "scored" && args.result) {
       // Validate criterion ids against rubric
       const rubric = await ctx.db.get(batch.scoringRubricVersionId);
       const allowed = new Set(rubric?.criteria.map((c) => c.id) ?? []);
@@ -642,36 +644,53 @@ export const onResumeTerminal = internalMutation({
         allowed.has(c.criterionId),
       );
       const rubricIds = rubric?.criteria.map((c) => c.id) ?? [];
-      const incomplete = !scoredCriteriaComplete(
+      const complete = scoredCriteriaComplete(
         rubricIds,
         criteria.map((c) => c.criterionId),
       );
-      if (incomplete) {
+      const action = quotaActionForResumeTerminal({
+        outcome: "scored",
+        scoredComplete: complete,
+        resumeAlreadyFinalized: false,
+      });
+
+      if (!complete) {
+        const nextStatus =
+          resume.status === "canceled" || batch.status === "canceled"
+            ? ("canceled" as const)
+            : ("failed" as const);
         await ctx.db.patch(resume._id, {
-          status: "failed",
+          status: nextStatus,
           errorMessage: "Model returned incomplete criterion scores",
           contentHash: args.contentHash ?? resume.contentHash,
         });
         await releaseHashClaimForResume(ctx, {
           ...resume,
           contentHash: args.contentHash ?? resume.contentHash,
-          status: "failed",
+          status: nextStatus,
         });
-        await releaseOneAnalysis(
-          ctx,
-          account._id,
-          batch._id,
-          resume._id,
-          source,
-        );
+        if (action === "release") {
+          await releaseOneAnalysis(
+            ctx,
+            account._id,
+            batch._id,
+            resume._id,
+            source,
+          );
+        }
         const b = await ctx.db.get(batch._id);
-        if (b) {
+        if (b && nextStatus === "failed") {
           await ctx.db.patch(batch._id, {
             failedFiles: b.failedFiles + 1,
             completedFiles: b.completedFiles + 1,
           });
+        } else if (b) {
+          await ctx.db.patch(batch._id, {
+            completedFiles: b.completedFiles + 1,
+          });
         }
       } else {
+        // Complete analysis always settles — even if batch was canceled mid-AI.
         await ctx.db.patch(resume._id, {
           status: "scored",
           contentHash: args.contentHash ?? resume.contentHash,
@@ -688,13 +707,15 @@ export const onResumeTerminal = internalMutation({
           criteria,
           createdAt: Date.now(),
         });
-        await settleOneAnalysis(
-          ctx,
-          account._id,
-          batch._id,
-          resume._id,
-          source,
-        );
+        if (action === "settle") {
+          await settleOneAnalysis(
+            ctx,
+            account._id,
+            batch._id,
+            resume._id,
+            source,
+          );
+        }
         const b = await ctx.db.get(batch._id);
         if (b) {
           await ctx.db.patch(batch._id, {

@@ -150,7 +150,17 @@ export const processResume = internalAction({
         resumeFileId: args.resumeFileId,
         contentHash,
       });
-      if (claim.outcome === "canceled" || claim.outcome === "missing") {
+      if (claim.outcome === "canceled") {
+        // In-flight cancel: close quota via terminal (release if AI never finished)
+        await ctx.runMutation(internal.screening.onResumeTerminal, {
+          resumeFileId: args.resumeFileId,
+          outcome: "failed",
+          errorMessage: "Batch canceled",
+          contentHash,
+        });
+        return;
+      }
+      if (claim.outcome === "missing") {
         return;
       }
       if (claim.outcome === "duplicate") {

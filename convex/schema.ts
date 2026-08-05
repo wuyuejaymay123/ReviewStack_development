@@ -242,7 +242,9 @@ export default defineSchema({
     resumeFileId: v.optional(v.id("resumeFiles")),
     note: v.optional(v.string()),
     createdAt: v.number(),
-  }).index("by_account", ["accountId"]),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_resume", ["resumeFileId"]),
 
   notifications: defineTable({
     accountId: v.id("accounts"),

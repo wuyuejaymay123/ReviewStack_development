@@ -54,13 +54,28 @@ export async function reserveAnalyses(
   return { sources };
 }
 
+/** True if this resume already settled or released (idempotency guard). */
+export async function resumeQuotaAlreadyClosed(
+  ctx: MutationCtx,
+  resumeFileId: Id<"resumeFiles">,
+): Promise<boolean> {
+  const rows = await ctx.db
+    .query("quotaLedger")
+    .withIndex("by_resume", (q) => q.eq("resumeFileId", resumeFileId))
+    .collect();
+  return rows.some((r) => r.kind === "settle" || r.kind === "release");
+}
+
 export async function settleOneAnalysis(
   ctx: MutationCtx,
   accountId: Id<"accounts">,
   batchId: Id<"batches">,
   resumeFileId: Id<"resumeFiles">,
   source: QuotaSource,
-) {
+): Promise<boolean> {
+  if (await resumeQuotaAlreadyClosed(ctx, resumeFileId)) {
+    return false;
+  }
   await ctx.db.insert("quotaLedger", {
     accountId,
     kind: "settle",
@@ -76,6 +91,7 @@ export async function settleOneAnalysis(
       settledAnalyses: batch.settledAnalyses + 1,
     });
   }
+  return true;
 }
 
 export async function releaseOneAnalysis(
@@ -84,9 +100,12 @@ export async function releaseOneAnalysis(
   batchId: Id<"batches">,
   resumeFileId: Id<"resumeFiles">,
   source: QuotaSource,
-) {
+): Promise<boolean> {
+  if (await resumeQuotaAlreadyClosed(ctx, resumeFileId)) {
+    return false;
+  }
   const account = await ctx.db.get(accountId);
-  if (!account) return;
+  if (!account) return false;
 
   if (source === "trial") {
     await ctx.db.patch(account._id, {
@@ -110,4 +129,5 @@ export async function releaseOneAnalysis(
     resumeFileId,
     createdAt: Date.now(),
   });
+  return true;
 }
