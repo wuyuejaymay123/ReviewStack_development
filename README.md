@@ -5,7 +5,7 @@ AI-assisted resume review with evidence — humans make the hiring call.
 ## Stack
 
 - Next.js 15 (App Router) + TypeScript + Tailwind 4
-- Clerk (Google / Microsoft)
+- Clerk (Google)
 - Convex (backend, realtime, storage)
 - Paddle (billing — later milestone)
 
@@ -19,7 +19,7 @@ See [`CONTEXT.md`](./CONTEXT.md) and [`docs/`](./docs/).
 2. Copy `.env.example` → `.env.local` and fill Clerk keys.
 3. `npx convex dev` — create/link a Convex project; set `NEXT_PUBLIC_CONVEX_URL`.
 4. In Clerk: create a JWT template named **`convex`**, then set `CLERK_JWT_ISSUER_DOMAIN` on the Convex deployment (and optionally in `.env.local` for docs).
-5. Enable Google + Microsoft in Clerk.
+5. Enable Google in Clerk.
 6. Set `OPENAI_API_KEY` on the Convex deployment before scoring/rubric generation works (otherwise fallback rubrics are used).
 7. `npm run dev` (or `npm run dev:next` + `npx convex dev` in two terminals).
 

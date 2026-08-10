@@ -1,6 +1,6 @@
 # Convex-first serverless stack
 
-We ship ReviewStack as a single Next.js app on Vercel with Convex as the only business backend (data, realtime, workflows, file storage) and Clerk for Google/Microsoft auth.
+We ship ReviewStack as a single Next.js app on Vercel with Convex as the only business backend (data, realtime, workflows, file storage) and Clerk for Google auth.
 
 **Why:** fastest path to a paid single-player HR tool without operating servers, queues, or a separate DB. Convex Workflow + Workpool covers per-resume durability and concurrency limits we need for 100-file batches.
 

@@ -8,7 +8,7 @@ ReviewStack v1: single Next.js (TypeScript) app on **Vercel**, **Clerk** auth, *
 |-------|--------|
 | App | Next.js App Router, TypeScript |
 | Hosting | Vercel (Pro baseline ~$20/mo when commercial) |
-| Auth | Clerk — Google + Microsoft |
+| Auth | Clerk — Google |
 | Data / jobs / files | Convex (DB, Workflow + Workpool, Storage) |
 | AI | OpenAI Responses API (stateless) via Provider Adapter |
 | Payments | Paddle Checkout + webhooks (Sandbox ≠ Live) |

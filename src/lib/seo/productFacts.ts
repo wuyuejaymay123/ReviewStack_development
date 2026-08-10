@@ -98,7 +98,7 @@ export const FAQ_ITEMS: { question: string; answer: string }[] = [
   },
   {
     question: "Who processes my data?",
-    answer: `Authentication is provided by Clerk (Google / Microsoft). Application data is stored in Convex. Before scoring, we apply lightweight deterministic redaction (e.g. emails/phones), then AI providers process resume and job text to generate rubrics and scores — that processing may occur outside your country. Optional OCR for image PDFs uses a separate document-intelligence provider when configured. Payments are handled by Paddle as Merchant of Record. See the Privacy Policy. Support: ${SUPPORT_EMAIL}.`,
+    answer: `Authentication is provided by Clerk (Google). Application data is stored in Convex. Before scoring, we apply lightweight deterministic redaction (e.g. emails/phones), then AI providers process resume and job text to generate rubrics and scores — that processing may occur outside your country. Optional OCR for image PDFs uses a separate document-intelligence provider when configured. Payments are handled by Paddle as Merchant of Record. See the Privacy Policy. Support: ${SUPPORT_EMAIL}.`,
   },
   {
     question: "Is ReviewStack an ATS alternative?",

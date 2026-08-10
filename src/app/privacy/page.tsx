@@ -50,7 +50,7 @@ export default function PrivacyPage() {
             provider when enabled.
           </p>
           <p>
-            Authentication is provided by Clerk (Google / Microsoft). Payment
+            Authentication is provided by Clerk (Google). Payment
             data is handled by Paddle as Merchant of Record; we do not store
             card numbers.
           </p>

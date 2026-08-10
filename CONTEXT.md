@@ -7,7 +7,7 @@ ReviewStack is an AI-assisted resume review workspace for small HR teams and sol
 ### Identity & tenancy
 
 **User**:
-A signed-in person via Google or Microsoft (Clerk). Owns credentials, not billing or resume data alone.
+A signed-in person via Google (Clerk). Owns credentials, not billing or resume data alone.
 _Avoid_: Customer, member, profile
 
 **Account**:

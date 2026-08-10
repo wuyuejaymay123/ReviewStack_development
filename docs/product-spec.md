@@ -9,7 +9,7 @@ Positioning: `AI-assisted resume review with evidence — humans make the hiring
 
 ### In v1 (ship before public paid launch)
 
-- Google / Microsoft sign-in (Clerk)
+- Google sign-in (Clerk)
 - Overview, Jobs, Rubric confirm, bulk upload, background analysis, candidate review + evidence, Human Review states, CSV export
 - Trial quota, `$59/month` subscription, `$19/100` top-ups (Paddle)
 - Delete flows, fixed 90-day retention, in-app notifications, founder kill switch
