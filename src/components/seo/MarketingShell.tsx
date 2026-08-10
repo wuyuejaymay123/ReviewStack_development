@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/nextjs";
+import { Show, SignInButton, UserButton } from "@clerk/nextjs";
 import { BRAND, FOOTER_LINKS, SITE_NAV, SUPPORT_EMAIL } from "@/lib/seo/productFacts";
 
 export function MarketingShell({
@@ -36,7 +36,7 @@ export function MarketingShell({
             </nav>
           )}
           <div className="flex items-center gap-2">
-            <SignedOut>
+            <Show when="signed-out">
               <SignInButton mode="modal" forceRedirectUrl="/app">
                 <button
                   type="button"
@@ -53,16 +53,16 @@ export function MarketingShell({
                   Get started
                 </button>
               </SignInButton>
-            </SignedOut>
-            <SignedIn>
+            </Show>
+            <Show when="signed-in">
               <Link
                 href="/app"
                 className="rounded-md bg-teal px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-hover"
               >
                 Open app
               </Link>
-              <UserButton afterSignOutUrl="/" />
-            </SignedIn>
+              <UserButton />
+            </Show>
           </div>
         </div>
       </header>

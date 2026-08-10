@@ -56,9 +56,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <ClerkProvider>
-      <html lang="en" className={ibmPlexSans.variable} suppressHydrationWarning>
-        <body className={`${ibmPlexSans.className} min-h-screen antialiased`}>
+    <html lang="en" className={ibmPlexSans.variable} suppressHydrationWarning>
+      <body className={`${ibmPlexSans.className} min-h-screen antialiased`}>
+        <ClerkProvider afterSignOutUrl="/">
           <JsonLd
             data={[
               organizationJsonLd(),
@@ -69,8 +69,8 @@ export default function RootLayout({
           <I18nProvider>
             <ConvexClientProvider>{children}</ConvexClientProvider>
           </I18nProvider>
-        </body>
-      </html>
-    </ClerkProvider>
+        </ClerkProvider>
+      </body>
+    </html>
   );
 }

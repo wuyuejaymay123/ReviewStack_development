@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { SignedIn, SignedOut, SignInButton } from "@clerk/nextjs";
+import { Show, SignInButton } from "@clerk/nextjs";
 import { MarketingShell } from "@/components/seo/MarketingShell";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { faqPageJsonLd } from "@/lib/seo/jsonLd";
@@ -35,7 +35,7 @@ export default function LandingPage() {
           {HERO_SUBHEAD}
         </p>
         <div className="mt-8 flex flex-wrap gap-3">
-          <SignedOut>
+          <Show when="signed-out">
             <SignInButton mode="modal" forceRedirectUrl="/app">
               <button
                 type="button"
@@ -44,15 +44,15 @@ export default function LandingPage() {
                 Start free trial
               </button>
             </SignInButton>
-          </SignedOut>
-          <SignedIn>
+          </Show>
+          <Show when="signed-in">
             <Link
               href="/app"
               className="rounded-md bg-teal px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-hover"
             >
               Go to Overview
             </Link>
-          </SignedIn>
+          </Show>
           <Link
             href="/pricing"
             className="rounded-md border border-border bg-surface px-5 py-2.5 text-sm font-medium text-ink"

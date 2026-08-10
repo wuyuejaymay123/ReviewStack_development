@@ -103,7 +103,7 @@ export function AppShell({
           </nav>
           <LanguageSwitch />
           <div className="flex items-center gap-2 px-2 pt-2">
-            <UserButton afterSignOutUrl="/" />
+            <UserButton />
             <span className="text-xs text-ink-muted">{t("nav.account")}</span>
           </div>
         </div>
