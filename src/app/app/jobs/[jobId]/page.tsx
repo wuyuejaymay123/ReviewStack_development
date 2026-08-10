@@ -12,7 +12,7 @@ import type { CandidateRow } from "@/lib/uiTypes";
 import {
   bucketMustHaveStatus,
   summarizeMustHaveSignal,
-} from "../../../../convex/lib/mustHaveSignal";
+} from "@convex/lib/mustHaveSignal";
 
 type Tab = "rubric" | "candidates" | "upload";
 
