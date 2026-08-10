@@ -2,11 +2,20 @@
 
 export const BRAND = "ReviewStack";
 
+/** Brand line for schema / compact references. */
 export const TAGLINE =
   "AI-assisted resume review with evidence — humans make the hiring call.";
 
+/** Homepage H1: evidence first. */
+export const HERO_HEADLINE =
+  "Resume screening with evidence quotes — humans make the hiring call.";
+
+/** Homepage sub: speed second. */
+export const HERO_SUBHEAD =
+  "Confirm a rubric, upload a batch, and review scores in minutes — without auto-rejecting anyone.";
+
 export const SHORT_DESCRIPTION =
-  "Upload resumes, score them against a confirmed rubric, and review quotes from the source — without auto-rejecting candidates.";
+  "Score PDF and DOCX resumes against a confirmed rubric with source quotes. Built for small HR teams and solo recruiters who need faster screening without a black box.";
 
 export const SUPPORT_EMAIL = "wuyuejaymay@gmail.com";
 
@@ -44,20 +53,20 @@ export const DOES_NOT = [
 ] as const;
 
 export const PRIMARY_KEYWORDS = [
-  "AI resume screening for small HR teams",
-  "resume review with evidence",
-  "bulk resume scoring",
+  "explainable AI resume screening",
+  "resume screening with evidence",
+  "rubric-based resume scoring",
 ] as const;
 
 export const FAQ_ITEMS: { question: string; answer: string }[] = [
   {
     question: "What is ReviewStack?",
-    answer: `${BRAND} is ${TAGLINE} It helps small HR teams score resumes against a confirmed rubric and review evidence quotes — humans always make the hiring call.`,
+    answer: `${BRAND} is ${TAGLINE} You confirm a rubric, score a batch with evidence quotes from each resume, and decide who to advance — the product never auto-rejects.`,
   },
   {
     question: "Who is ReviewStack for?",
     answer:
-      "Small HR teams and hiring managers worldwide who need bulk resume review with transparent criteria and source quotes — not fully automated rejection pipelines. The product UI is English-first with Chinese available in-app. Pricing is in USD via Paddle.",
+      "Small HR teams and solo recruiters who need bulk resume review with transparent criteria and source quotes — not fully automated rejection pipelines. The product UI is English-first with Chinese available in-app. Pricing is in USD via Paddle.",
   },
   {
     question: "Is ReviewStack available worldwide?",
@@ -76,7 +85,7 @@ export const FAQ_ITEMS: { question: string; answer: string }[] = [
   {
     question: "What counts as one analysis?",
     answer:
-      "One successful analysis result equals one quota use. Exact duplicates, parse failures, and runs with no valid result do not consume quota. A successful rubric re-run that produces a new result consumes quota again. Rubric generation itself does not consume analysis quota.",
+      "Quota is reserved when a batch starts. It settles (is kept) when a successful analysis result is produced, or when a billable provider call succeeds in that run—paid OCR or a scoring-model completion—even if the final result fails or is incomplete. Exact duplicates and pure parse failures with no billable provider work release the reservation. Retrying a failed resume reserves a new unit. Rubric generation does not consume analysis quota (limited to 5 successful generations per job per UTC day).",
   },
   {
     question: "What file types are supported?",

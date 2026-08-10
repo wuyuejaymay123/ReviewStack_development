@@ -31,9 +31,9 @@ export default function BulkScreeningUseCasePage() {
         </p>
         <ul className="mt-8 space-y-3 text-ink-secondary">
           <li>• One rubric per job — consistent criteria across the batch</li>
-          <li>• Quota only for successful analysis results</li>
+          <li>• Quota settles on results or billable OCR/scoring in that run</li>
           <li>• Human review status and CSV export when you are ready</li>
-          <li>• No OCR in v1 — files need extractable text</li>
+          <li>• Text PDFs preferred; scanned PDFs use OCR when enabled</li>
         </ul>
         <p className="mt-8 text-ink-secondary">
           Deep dive:{" "}

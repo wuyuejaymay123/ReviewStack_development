@@ -28,9 +28,10 @@ export default function PricingPage() {
           Pricing
         </h1>
         <p className="mt-3 text-ink-secondary">
-          Mid-price resume review for small HR teams worldwide. Humans make the
-          hiring call. Transparent USD pricing via Paddle — no per-token
-          surcharge inside the 20-page file cap.
+          Evidence-backed resume screening for small HR teams and solo
+          recruiters. Confirm a rubric, score faster in batches, and keep every
+          hiring call with humans. Transparent USD pricing via Paddle — no
+          per-token surcharge inside the 20-page file cap.
         </p>
 
         <div className="mt-10 rounded-xl border border-border bg-surface p-8">
@@ -45,7 +46,7 @@ export default function PricingPage() {
             <li>
               {PRICING.analysesPerMonth} resume analyses per billing period
             </li>
-            <li>Evidence-backed scores · no auto-reject</li>
+            <li>Evidence quotes on every score · no auto-reject</li>
             <li>Unlimited active jobs on paid plans</li>
             <li>
               Top-ups: ${PRICING.topUpPrice} / {PRICING.topUpAnalyses} additional
@@ -58,9 +59,10 @@ export default function PricingPage() {
           </ul>
           <p className="mt-6 text-xs text-ink-muted">{PRICING.taxNote}</p>
           <p className="mt-2 text-xs text-ink-muted">
-            One successful analysis result = one quota use. Parse failures and
-            exact duplicates do not consume quota. Monthly entitlement does not
-            roll over.
+            Quota settles when a successful analysis result is produced, or when
+            paid OCR / scoring completes in that run—even if the result fails.
+            Exact duplicates and pure parse failures release the reservation.
+            Monthly entitlement does not roll over.
           </p>
           <Link
             href="/sign-up"

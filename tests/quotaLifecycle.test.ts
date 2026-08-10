@@ -14,22 +14,46 @@ describe("cancelShouldReleaseQuota", () => {
 });
 
 describe("quotaActionForResumeTerminal", () => {
-  it("settles a complete scored result even after cancel race", () => {
+  it("settles a complete scored result", () => {
     expect(
       quotaActionForResumeTerminal({
         outcome: "scored",
         scoredComplete: true,
         resumeAlreadyFinalized: false,
+        billableProviderSucceeded: false,
       }),
     ).toBe("settle");
   });
 
-  it("releases failed, duplicate, and incomplete scored results", () => {
+  it("settles failed runs after a billable provider success", () => {
     expect(
       quotaActionForResumeTerminal({
         outcome: "failed",
         scoredComplete: false,
         resumeAlreadyFinalized: false,
+        billableProviderSucceeded: true,
+      }),
+    ).toBe("settle");
+  });
+
+  it("settles incomplete scored runs after model response", () => {
+    expect(
+      quotaActionForResumeTerminal({
+        outcome: "scored",
+        scoredComplete: false,
+        resumeAlreadyFinalized: false,
+        billableProviderSucceeded: true,
+      }),
+    ).toBe("settle");
+  });
+
+  it("releases when no billable provider work succeeded", () => {
+    expect(
+      quotaActionForResumeTerminal({
+        outcome: "failed",
+        scoredComplete: false,
+        resumeAlreadyFinalized: false,
+        billableProviderSucceeded: false,
       }),
     ).toBe("release");
     expect(
@@ -37,13 +61,7 @@ describe("quotaActionForResumeTerminal", () => {
         outcome: "duplicate",
         scoredComplete: false,
         resumeAlreadyFinalized: false,
-      }),
-    ).toBe("release");
-    expect(
-      quotaActionForResumeTerminal({
-        outcome: "scored",
-        scoredComplete: false,
-        resumeAlreadyFinalized: false,
+        billableProviderSucceeded: false,
       }),
     ).toBe("release");
   });
@@ -54,6 +72,7 @@ describe("quotaActionForResumeTerminal", () => {
         outcome: "scored",
         scoredComplete: true,
         resumeAlreadyFinalized: true,
+        billableProviderSucceeded: true,
       }),
     ).toBe("noop");
   });

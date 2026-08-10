@@ -29,6 +29,12 @@ export type CandidateRow = {
   fileName: string;
   status: string;
   totalScore?: number;
+  mustHaveSignal?: {
+    ok: number;
+    needsLook: number;
+    highRisk: number;
+    totalMustHave: number;
+  } | null;
   humanReview:
     | "unreviewed"
     | "needs_further_review"

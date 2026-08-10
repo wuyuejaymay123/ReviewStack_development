@@ -7,9 +7,10 @@ import {
   DOES,
   DOES_NOT,
   FAQ_ITEMS,
+  HERO_HEADLINE,
+  HERO_SUBHEAD,
   PRICING,
   SHORT_DESCRIPTION,
-  TAGLINE,
 } from "@/lib/seo/productFacts";
 import { buildPageMetadata } from "@/lib/seo/site";
 
@@ -28,10 +29,10 @@ export default function LandingPage() {
       <section className="mx-auto max-w-5xl px-6 pb-16 pt-16">
         <p className="mb-4 text-sm font-medium text-teal">ReviewStack</p>
         <h1 className="max-w-3xl text-4xl font-semibold leading-tight tracking-tight text-ink md:text-5xl">
-          {TAGLINE}
+          {HERO_HEADLINE}
         </h1>
         <p className="mt-5 max-w-2xl text-lg leading-relaxed text-ink-secondary">
-          {SHORT_DESCRIPTION}
+          {HERO_SUBHEAD}
         </p>
         <div className="mt-8 flex flex-wrap gap-3">
           <SignedOut>
@@ -85,7 +86,7 @@ export default function LandingPage() {
           <div>
             <h2 className="text-lg font-semibold text-ink">Human decisions</h2>
             <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
-              No auto-reject. Review status and shortlists stay with your team.
+              No auto-reject. Advance, hold, or pass stays with you.
             </p>
           </div>
         </div>
@@ -93,14 +94,15 @@ export default function LandingPage() {
 
       <section className="mx-auto max-w-5xl px-6 py-14">
         <h2 className="text-2xl font-semibold tracking-tight text-ink">
-          Built for small HR teams worldwide
+          For small HR teams and solo recruiters
         </h2>
         <p className="mt-3 max-w-2xl text-ink-secondary">
-          Screen batches of PDF/DOCX resumes against a shared rubric.{" "}
+          Screen batches of PDF/DOCX resumes against a shared rubric — faster
+          than inbox triage, with evidence you can show a hiring manager.{" "}
           ${PRICING.subscriptionMonthly}/month for {PRICING.analysesPerMonth}{" "}
-          analyses — or start with a {PRICING.trialAnalyses}-analysis free
-          trial. Available globally in USD; AI processing uses third-party
-          providers (see Privacy).
+          analyses, or start with a {PRICING.trialAnalyses}-analysis free trial.
+          Available globally in USD; AI processing uses third-party providers
+          (see Privacy).
         </p>
         <div className="mt-8 grid gap-8 md:grid-cols-2">
           <div>

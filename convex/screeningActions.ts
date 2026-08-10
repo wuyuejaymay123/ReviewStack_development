@@ -25,6 +25,25 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PAGES = 20;
 const MAX_INPUT_CHARS = 120_000;
 
+type ScoreParsed = {
+  criteria: Array<{
+    criterionId: string;
+    rating: number;
+    mustHaveStatus:
+      | "clear_evidence"
+      | "not_found"
+      | "ambiguous"
+      | "clear_mismatch"
+      | "not_applicable";
+    quotes: string[];
+    rationale: string;
+  }>;
+  strengths: string[];
+  concerns: string[];
+  evidenceCoverage: "complete" | "partial" | "limited";
+  missingItems: string[];
+};
+
 async function parseFile(
   bytes: Buffer,
   fileName: string,
@@ -128,6 +147,10 @@ export const processResume = internalAction({
     if (!payload) return;
     if (payload.resume.status !== "uploaded") return;
 
+    let billableProviderSucceeded = false;
+    let contentHash: string | undefined;
+    let pageCount: number | undefined;
+
     try {
       await ctx.runMutation(internal.screening.markStatus, {
         resumeFileId: args.resumeFileId,
@@ -144,19 +167,19 @@ export const processResume = internalAction({
         throw new Error("File exceeds 10 MB");
       }
       const bytes = Buffer.from(ab);
-      const contentHash = createHash("sha256").update(bytes).digest("hex");
+      contentHash = createHash("sha256").update(bytes).digest("hex");
 
       const claim = await ctx.runMutation(internal.screening.claimContentHash, {
         resumeFileId: args.resumeFileId,
         contentHash,
       });
       if (claim.outcome === "canceled") {
-        // In-flight cancel: close quota via terminal (release if AI never finished)
         await ctx.runMutation(internal.screening.onResumeTerminal, {
           resumeFileId: args.resumeFileId,
           outcome: "failed",
           errorMessage: "Batch canceled",
           contentHash,
+          billableProviderSucceeded: false,
         });
         return;
       }
@@ -168,6 +191,7 @@ export const processResume = internalAction({
           resumeFileId: args.resumeFileId,
           outcome: "duplicate",
           contentHash,
+          billableProviderSucceeded: false,
         });
         return;
       }
@@ -175,10 +199,12 @@ export const processResume = internalAction({
         return;
       }
 
-      const { text, pageCount } = await parseFile(
-        bytes,
-        payload.resume.fileName,
-      );
+      const parsedFile = await parseFile(bytes, payload.resume.fileName);
+      const { text } = parsedFile;
+      pageCount = parsedFile.pageCount;
+      if (parsedFile.extractSource.startsWith("ocr:")) {
+        billableProviderSucceeded = true;
+      }
       if (text.length > MAX_INPUT_CHARS) {
         throw new Error("Extracted text too long to score safely");
       }
@@ -202,25 +228,20 @@ export const processResume = internalAction({
             mustHave: boolean;
             anchors: string[];
           }) => ({
-          id: c.id,
-          name: c.name,
-          description: c.description,
-          weight: c.weight,
-          mustHave: c.mustHave,
-          anchors: c.anchors,
-        }),
+            id: c.id,
+            name: c.name,
+            description: c.description,
+            weight: c.weight,
+            mustHave: c.mustHave,
+            anchors: c.anchors,
+          }),
         ),
       );
 
-      const completion = await createJsonCompletion({
-        model: provisionalScoringModel(),
-        schemaName: "resume_score",
-        schema: scoreSchema as unknown as Record<string, unknown>,
-        maxTokens: 4500,
-        messages: [
-          {
-            role: "system",
-            content: `You score a redacted resume against a confirmed rubric.
+      const scoreMessages = [
+        {
+          role: "system" as const,
+          content: `You score a redacted resume against a confirmed rubric.
 Rules:
 - Use only evidence present in the resume text.
 - Each quote must be a short verbatim substring of the resume.
@@ -229,32 +250,45 @@ Rules:
 - Do not invent Shortlist/Reject decisions.
 - Ignore names, contact info, schools-as-prestige, career gaps as penalties.
 - English output.`,
-          },
-          {
-            role: "user",
-            content: `Rubric:\n${rubricJson}\n\nResume text:\n${redacted}`,
-          },
-        ],
-      });
+        },
+        {
+          role: "user" as const,
+          content: `Rubric:\n${rubricJson}\n\nResume text:\n${redacted}`,
+        },
+      ];
 
-      const parsed = parseModelJson<{
-        criteria: Array<{
-          criterionId: string;
-          rating: number;
-          mustHaveStatus:
-            | "clear_evidence"
-            | "not_found"
-            | "ambiguous"
-            | "clear_mismatch"
-            | "not_applicable";
-          quotes: string[];
-          rationale: string;
-        }>;
-        strengths: string[];
-        concerns: string[];
-        evidenceCoverage: "complete" | "partial" | "limited";
-        missingItems: string[];
-      }>(completion.content);
+      const firstCompletion = await createJsonCompletion({
+        model: provisionalScoringModel(),
+        schemaName: "resume_score",
+        schema: scoreSchema as unknown as Record<string, unknown>,
+        maxTokens: 4500,
+        messages: scoreMessages,
+      });
+      // Scoring API returned → billable even if JSON is bad / result incomplete.
+      billableProviderSucceeded = true;
+
+      let completion = firstCompletion;
+      let parsed: ScoreParsed;
+      try {
+        parsed = parseModelJson<ScoreParsed>(firstCompletion.content);
+      } catch {
+        // One internal JSON parse retry (still one Quota settle).
+        completion = await createJsonCompletion({
+          model: provisionalScoringModel(),
+          schemaName: "resume_score",
+          schema: scoreSchema as unknown as Record<string, unknown>,
+          maxTokens: 4500,
+          messages: [
+            ...scoreMessages,
+            {
+              role: "user",
+              content:
+                "Your previous reply was not valid JSON matching the schema. Reply again with valid JSON only.",
+            },
+          ],
+        });
+        parsed = parseModelJson<ScoreParsed>(completion.content);
+      }
 
       const criteriaOut = parsed.criteria.map((c) => {
         const quotes = filterEvidenceQuotes(c.quotes ?? [], text, redacted);
@@ -278,6 +312,7 @@ Rules:
         contentHash,
         pageCount,
         extractedTextStorageId,
+        billableProviderSucceeded: true,
         result: {
           modelPolicyVersion: `provisional-score:${completion.model}`,
           totalScore,
@@ -294,6 +329,9 @@ Rules:
         resumeFileId: args.resumeFileId,
         outcome: "failed",
         errorMessage: message,
+        contentHash,
+        pageCount,
+        billableProviderSucceeded,
       });
     }
   },

@@ -81,9 +81,14 @@ export const generateForJob = action({
       },
     )) as RubricGenPayload;
 
-    await ctx.runMutation(internal.jobsInternal.markRubricGenerating, {
-      rubricId: payload.rubricId,
-    });
+    try {
+      await ctx.runMutation(internal.jobsInternal.markRubricGenerating, {
+        rubricId: payload.rubricId,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Generation failed";
+      return { ok: false as const, error: message };
+    }
 
     try {
       const jdTrimmed =

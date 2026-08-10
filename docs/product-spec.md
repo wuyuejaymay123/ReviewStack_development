@@ -51,10 +51,10 @@ Protected attributes never enter scoring. NYC jobs: warn + attestation, do not b
 
 ## 5. Files & Batch
 
-- Formats: searchable-text PDF / DOCX; max **10 MB**, **20 pages** (confirmed); magic-byte validation; no OCR; reject encrypted/corrupt.
-- Exact duplicate (same job content hash): skip, no Quota charge.
+- Formats: PDF / DOCX; max **10 MB**, **20 pages** (confirmed); magic-byte validation; text-layer extract first, OCR for image PDFs when enabled; reject encrypted/corrupt.
+- Exact duplicate (same job content hash): skip, release reserved Quota.
 - Account: at most **1** in-progress Batch; within batch, up to **5** concurrent resume workflows.
-- Cancel: stop pending items; keep successful results; charge only successes.
+- Cancel: stop pending items; keep successful results; settle if a billable provider call already succeeded, else release for not-yet-started work.
 - Progress: global capsule + Toast + durable Notification (no email).
 
 ## 6. Scoring & Human Review
@@ -73,7 +73,8 @@ See [pricing-strategy.md](./pricing-strategy.md) for numbers and unit economics.
 
 Summary:
 
-- Success-only settlement; failures/cancels release reservation.
+- Settlement: keep reserved Quota when an Analysis Result is complete **or** a Billable Provider Call succeeded (paid OCR / scoring completion)—even if the run ends failed/incomplete. Pure parse failures, duplicates, and cancel-before-work release. Retry reserves a new unit. See [ADR 0004](./adr/0004-quota-settles-on-billable-provider-success.md).
+- Rubric generation: not analysis Quota; **5 successful generations per Job Posting per UTC day**.
 - Trial: 10 analyses, 1 Active job, full core features.
 - Paid: 500 analyses / month + optional top-ups; unlimited Active jobs.
 - Post-cancel / trial exhausted: **read-only** (view, delete, CSV); no upload/analyze/rubric re-run/top-up purchase.

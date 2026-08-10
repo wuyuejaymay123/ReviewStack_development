@@ -9,6 +9,10 @@ import { Id } from "@convex/_generated/dataModel";
 import { useI18n } from "@/lib/i18n/I18nProvider";
 import { pickResumeFilesForBatch } from "@/lib/resumeUploadFilter";
 import type { CandidateRow } from "@/lib/uiTypes";
+import {
+  bucketMustHaveStatus,
+  summarizeMustHaveSignal,
+} from "../../../../convex/lib/mustHaveSignal";
 
 type Tab = "rubric" | "candidates" | "upload";
 
@@ -564,13 +568,14 @@ export default function JobDetailPage({
           ) : null}
 
           {tab === "candidates" ? (
-            <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
+            <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
               <section className="overflow-hidden rounded-lg border border-border bg-surface">
                 <div className="grid grid-cols-12 gap-2 bg-subtle px-4 py-2 text-[11px] font-medium text-ink-muted">
-                  <div className="col-span-4">{t("job.colFile")}</div>
+                  <div className="col-span-3">{t("job.colFile")}</div>
                   <div className="col-span-2">{t("job.colStatus")}</div>
                   <div className="col-span-2">{t("job.colScore")}</div>
-                  <div className="col-span-4">{t("job.colReview")}</div>
+                  <div className="col-span-3">{t("job.colMustHave")}</div>
+                  <div className="col-span-2">{t("job.colReview")}</div>
                 </div>
                 {!candidates?.length ? (
                   <div className="px-4 py-8 text-sm text-ink-secondary">
@@ -586,7 +591,7 @@ export default function JobDetailPage({
                         selected === row._id ? "bg-teal-soft/40" : ""
                       }`}
                     >
-                      <div className="col-span-4 truncate font-medium text-ink">
+                      <div className="col-span-3 truncate font-medium text-ink">
                         {row.fileName}
                       </div>
                       <div className="col-span-2 text-ink-secondary">
@@ -595,7 +600,18 @@ export default function JobDetailPage({
                       <div className="col-span-2 tabular-nums text-ink">
                         {row.totalScore ?? "—"}
                       </div>
-                      <div className="col-span-4">
+                      <div className="col-span-3 text-xs text-ink-secondary">
+                        {row.mustHaveSignal == null
+                          ? "—"
+                          : row.mustHaveSignal.totalMustHave === 0
+                            ? t("job.mustHaveSignalNone")
+                            : t("job.mustHaveSignal", {
+                                ok: row.mustHaveSignal.ok,
+                                look: row.mustHaveSignal.needsLook,
+                                risk: row.mustHaveSignal.highRisk,
+                              })}
+                      </div>
+                      <div className="col-span-2">
                         <select
                           className="w-full rounded border border-border bg-canvas px-2 py-1 text-xs"
                           value={row.humanReview}
@@ -648,16 +664,60 @@ export default function JobDetailPage({
                             n: detail.result.evidenceCoverage,
                           })}
                         </p>
+                        {(() => {
+                          const signal = summarizeMustHaveSignal(
+                            (detail.rubric?.criteria ?? []).map(
+                              (c: Criterion) => ({
+                                id: c.id,
+                                mustHave: c.mustHave,
+                              }),
+                            ),
+                            detail.result.criteria,
+                          );
+                          if (signal.totalMustHave === 0) {
+                            return (
+                              <p className="text-xs text-ink-muted">
+                                {t("job.mustHaveSignalNone")}
+                              </p>
+                            );
+                          }
+                          return (
+                            <div className="rounded border border-border bg-subtle/60 p-2">
+                              <div className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">
+                                {t("job.mustHaveOverview")}
+                              </div>
+                              <div className="mt-2 flex flex-wrap gap-2 text-xs">
+                                <span className="rounded bg-teal-soft px-2 py-0.5 text-teal">
+                                  {t("job.mustHaveOk")}: {signal.ok}
+                                </span>
+                                <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-900">
+                                  {t("job.mustHaveNeedsLook")}:{" "}
+                                  {signal.needsLook}
+                                </span>
+                                <span className="rounded bg-red-100 px-2 py-0.5 text-red-800">
+                                  {t("job.mustHaveHighRisk")}: {signal.highRisk}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
                         <ul className="space-y-3">
                           {detail.result.criteria.map(
                             (c: {
                               criterionId: string;
                               rating: number;
+                              mustHaveStatus: string;
                               rationale: string;
                               quotes: string[];
                             }) => {
                             const meta = detail.rubric?.criteria.find(
                               (x: Criterion) => x.id === c.criterionId,
+                            );
+                            const bucket = bucketMustHaveStatus(
+                              c.mustHaveStatus,
+                            );
+                            const statusLabel = t(
+                              `job.mustHaveStatus.${bucket}`,
                             );
                             return (
                               <li
@@ -667,11 +727,29 @@ export default function JobDetailPage({
                                 <div className="flex justify-between gap-2">
                                   <span className="font-medium text-ink">
                                     {meta?.name ?? c.criterionId}
+                                    {meta?.mustHave ? (
+                                      <span className="ml-1 text-[10px] font-normal text-ink-muted">
+                                        ({t("job.mustHave")})
+                                      </span>
+                                    ) : null}
                                   </span>
                                   <span className="tabular-nums">
                                     {c.rating}/4
                                   </span>
                                 </div>
+                                {meta?.mustHave ? (
+                                  <p
+                                    className={`mt-1 text-[11px] font-medium ${
+                                      bucket === "ok"
+                                        ? "text-teal"
+                                        : bucket === "high_risk"
+                                          ? "text-red-700"
+                                          : "text-amber-800"
+                                    }`}
+                                  >
+                                    {statusLabel}
+                                  </p>
+                                ) : null}
                                 <p className="mt-1 text-xs text-ink-secondary">
                                   {c.rationale}
                                 </p>
@@ -724,7 +802,7 @@ export default function JobDetailPage({
                             )
                           }
                         >
-                          {t("job.retry")}
+                          {t("job.retry")} ({t("job.retryHint")})
                         </button>
                       ) : null}
                       {detail.resume.status !== "uploaded" &&

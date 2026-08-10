@@ -13,6 +13,7 @@ import {
   settleOneAnalysis,
   type QuotaSource,
 } from "./lib/quota";
+import { summarizeMustHaveSignal } from "./lib/mustHaveSignal";
 import { assertWritesEnabled } from "./lib/platform";
 import { claimOutcomeForExistingOwner } from "./lib/contentHashClaim";
 import { scoredCriteriaComplete } from "./lib/scoring";
@@ -102,6 +103,11 @@ export const listByJob = query({
       .withIndex("by_job", (q) => q.eq("jobPostingId", args.jobPostingId))
       .collect();
 
+    const rubricCache = new Map<
+      string,
+      { id: string; mustHave: boolean }[] | null
+    >();
+
     const rows = await Promise.all(
       resumes.map(async (r) => {
         const result = await ctx.db
@@ -109,6 +115,24 @@ export const listByJob = query({
           .withIndex("by_resume", (q) => q.eq("resumeFileId", r._id))
           .order("desc")
           .first();
+
+        let mustHaveSignal = null;
+        if (result) {
+          const cacheKey = result.scoringRubricVersionId;
+          let criteria = rubricCache.get(cacheKey);
+          if (criteria === undefined) {
+            const rubric = await ctx.db.get(result.scoringRubricVersionId);
+            criteria = rubric?.criteria.map((c) => ({
+              id: c.id,
+              mustHave: c.mustHave,
+            })) ?? null;
+            rubricCache.set(cacheKey, criteria);
+          }
+          if (criteria) {
+            mustHaveSignal = summarizeMustHaveSignal(criteria, result.criteria);
+          }
+        }
+
         return {
           ...r,
           totalScore: result?.totalScore,
@@ -116,6 +140,7 @@ export const listByJob = query({
           concernsCount: result?.concerns.length ?? 0,
           evidenceCoverage: result?.evidenceCoverage,
           analysisResultId: result?._id,
+          mustHaveSignal,
         };
       }),
     );
@@ -520,6 +545,8 @@ export const onResumeTerminal = internalMutation({
     errorMessage: v.optional(v.string()),
     contentHash: v.optional(v.string()),
     pageCount: v.optional(v.number()),
+    /** Paid OCR and/or scoring completion succeeded in this run (ADR 0004). */
+    billableProviderSucceeded: v.optional(v.boolean()),
     extractedTextStorageId: v.optional(v.id("_storage")),
     result: v.optional(
       v.object({
@@ -567,6 +594,30 @@ export const onResumeTerminal = internalMutation({
     const source: QuotaSource =
       resume.quotaSource ??
       (account.subscriptionStatus === "trial" ? "trial" : "monthly");
+    const billable = Boolean(args.billableProviderSucceeded);
+
+    async function applyQuota(action: "settle" | "release" | "noop") {
+      if (action === "settle") {
+        const did = await settleOneAnalysis(
+          ctx,
+          account!._id,
+          batch!._id,
+          resume!._id,
+          source,
+        );
+        if (did) {
+          await ctx.db.patch(resume!._id, { quotaConsumed: true });
+        }
+      } else if (action === "release") {
+        await releaseOneAnalysis(
+          ctx,
+          account!._id,
+          batch!._id,
+          resume!._id,
+          source,
+        );
+      }
+    }
 
     if (args.outcome === "duplicate") {
       await ctx.db.patch(resume._id, {
@@ -574,20 +625,14 @@ export const onResumeTerminal = internalMutation({
         contentHash: args.contentHash ?? resume.contentHash,
         errorMessage: "Duplicate of an existing resume in this job",
       });
-      const action = quotaActionForResumeTerminal({
-        outcome: "duplicate",
-        scoredComplete: false,
-        resumeAlreadyFinalized: false,
-      });
-      if (action === "release") {
-        await releaseOneAnalysis(
-          ctx,
-          account._id,
-          batch._id,
-          resume._id,
-          source,
-        );
-      }
+      await applyQuota(
+        quotaActionForResumeTerminal({
+          outcome: "duplicate",
+          scoredComplete: false,
+          resumeAlreadyFinalized: false,
+          billableProviderSucceeded: billable,
+        }),
+      );
       const b = await ctx.db.get(batch._id);
       if (b) {
         await ctx.db.patch(batch._id, {
@@ -600,9 +645,20 @@ export const onResumeTerminal = internalMutation({
         resume.status === "canceled" || batch.status === "canceled"
           ? ("canceled" as const)
           : ("failed" as const);
+      const action = quotaActionForResumeTerminal({
+        outcome: "failed",
+        scoredComplete: false,
+        resumeAlreadyFinalized: false,
+        billableProviderSucceeded: billable,
+      });
+      const baseMsg = args.errorMessage ?? "Processing failed";
+      const errorMessage =
+        action === "settle" && nextStatus === "failed"
+          ? `${baseMsg} (This attempt used 1 analysis.)`
+          : baseMsg;
       await ctx.db.patch(resume._id, {
         status: nextStatus,
-        errorMessage: args.errorMessage ?? "Processing failed",
+        errorMessage,
         contentHash: args.contentHash ?? resume.contentHash,
         pageCount: args.pageCount,
       });
@@ -611,20 +667,7 @@ export const onResumeTerminal = internalMutation({
         contentHash: args.contentHash ?? resume.contentHash,
         status: nextStatus,
       });
-      const action = quotaActionForResumeTerminal({
-        outcome: "failed",
-        scoredComplete: false,
-        resumeAlreadyFinalized: false,
-      });
-      if (action === "release") {
-        await releaseOneAnalysis(
-          ctx,
-          account._id,
-          batch._id,
-          resume._id,
-          source,
-        );
-      }
+      await applyQuota(action);
       const b = await ctx.db.get(batch._id);
       if (b && nextStatus === "failed") {
         await ctx.db.patch(batch._id, {
@@ -652,6 +695,8 @@ export const onResumeTerminal = internalMutation({
         outcome: "scored",
         scoredComplete: complete,
         resumeAlreadyFinalized: false,
+        // Model response already received when we have a result payload.
+        billableProviderSucceeded: true,
       });
 
       if (!complete) {
@@ -659,9 +704,13 @@ export const onResumeTerminal = internalMutation({
           resume.status === "canceled" || batch.status === "canceled"
             ? ("canceled" as const)
             : ("failed" as const);
+        const errorMessage =
+          action === "settle" && nextStatus === "failed"
+            ? "Model returned incomplete criterion scores (This attempt used 1 analysis.)"
+            : "Model returned incomplete criterion scores";
         await ctx.db.patch(resume._id, {
           status: nextStatus,
-          errorMessage: "Model returned incomplete criterion scores",
+          errorMessage,
           contentHash: args.contentHash ?? resume.contentHash,
         });
         await releaseHashClaimForResume(ctx, {
@@ -669,15 +718,7 @@ export const onResumeTerminal = internalMutation({
           contentHash: args.contentHash ?? resume.contentHash,
           status: nextStatus,
         });
-        if (action === "release") {
-          await releaseOneAnalysis(
-            ctx,
-            account._id,
-            batch._id,
-            resume._id,
-            source,
-          );
-        }
+        await applyQuota(action);
         const b = await ctx.db.get(batch._id);
         if (b && nextStatus === "failed") {
           await ctx.db.patch(batch._id, {
@@ -690,13 +731,13 @@ export const onResumeTerminal = internalMutation({
           });
         }
       } else {
-        // Complete analysis always settles — even if batch was canceled mid-AI.
         await ctx.db.patch(resume._id, {
           status: "scored",
           contentHash: args.contentHash ?? resume.contentHash,
           pageCount: args.pageCount,
           extractedTextStorageId: args.extractedTextStorageId,
           errorMessage: undefined,
+          quotaConsumed: true,
         });
         await ctx.db.insert("analysisResults", {
           accountId: resume.accountId,
@@ -707,15 +748,7 @@ export const onResumeTerminal = internalMutation({
           criteria,
           createdAt: Date.now(),
         });
-        if (action === "settle") {
-          await settleOneAnalysis(
-            ctx,
-            account._id,
-            batch._id,
-            resume._id,
-            source,
-          );
-        }
+        await applyQuota(action);
         const b = await ctx.db.get(batch._id);
         if (b) {
           await ctx.db.patch(batch._id, {

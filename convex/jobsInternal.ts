@@ -1,6 +1,12 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { Criterion } from "./lib/rubric";
+import {
+  RUBRIC_GEN_PER_JOB_PER_UTC_DAY,
+  canGenerateRubric,
+  rubricGenUsedOnDay,
+  utcDayKey,
+} from "./lib/rubricGenLimit";
 
 export const getForRubricGen = internalQuery({
   args: {
@@ -66,6 +72,23 @@ export const getForRubricGen = internalQuery({
 export const markRubricGenerating = internalMutation({
   args: { rubricId: v.id("scoringRubricVersions") },
   handler: async (ctx, args) => {
+    const rubric = await ctx.db.get(args.rubricId);
+    if (!rubric) throw new Error("Draft rubric not found");
+    const job = await ctx.db.get(rubric.jobPostingId);
+    if (!job) throw new Error("Job not found");
+
+    const day = utcDayKey();
+    const used = rubricGenUsedOnDay(
+      job.rubricGenDayKey,
+      job.rubricGenCount,
+      day,
+    );
+    if (!canGenerateRubric(used)) {
+      throw new Error(
+        `Daily rubric generation limit reached (${RUBRIC_GEN_PER_JOB_PER_UTC_DAY} per job per UTC day)`,
+      );
+    }
+
     await ctx.db.patch(args.rubricId, {
       generationStatus: "pending",
       generationError: undefined,
@@ -108,6 +131,19 @@ export const saveGeneratedRubric = internalMutation({
     if (!rubric || rubric.status !== "draft") {
       throw new Error("Draft rubric not found");
     }
+    const job = await ctx.db.get(rubric.jobPostingId);
+    if (!job) throw new Error("Job not found");
+    const day = utcDayKey();
+    const prev = rubricGenUsedOnDay(
+      job.rubricGenDayKey,
+      job.rubricGenCount,
+      day,
+    );
+    if (!canGenerateRubric(prev)) {
+      throw new Error(
+        `Daily rubric generation limit reached (${RUBRIC_GEN_PER_JOB_PER_UTC_DAY} per job per UTC day)`,
+      );
+    }
     await ctx.db.patch(args.rubricId, {
       criteria: args.criteria as Criterion[],
       warnings: args.warnings,
@@ -115,6 +151,10 @@ export const saveGeneratedRubric = internalMutation({
       generationStatus: "ready",
       generationError: undefined,
     });
-    await ctx.db.patch(rubric.jobPostingId, { updatedAt: Date.now() });
+    await ctx.db.patch(rubric.jobPostingId, {
+      updatedAt: Date.now(),
+      rubricGenDayKey: day,
+      rubricGenCount: prev + 1,
+    });
   },
 });

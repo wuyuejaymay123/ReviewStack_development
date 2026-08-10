@@ -66,6 +66,10 @@ export default defineSchema({
     status: jobStatus,
     createdAt: v.number(),
     updatedAt: v.number(),
+    /** UTC date key YYYY-MM-DD for rubric generation rate limit. */
+    rubricGenDayKey: v.optional(v.string()),
+    /** Successful rubric generations on rubricGenDayKey. */
+    rubricGenCount: v.optional(v.number()),
   })
     .index("by_account", ["accountId"])
     .index("by_account_and_status", ["accountId", "status"]),
@@ -137,6 +141,8 @@ export default defineSchema({
     quotaSource: v.optional(
       v.union(v.literal("trial"), v.literal("monthly"), v.literal("topup")),
     ),
+    /** True when reserved Quota was settled (kept) for this Analysis Run. */
+    quotaConsumed: v.optional(v.boolean()),
     /** Set once contentHash is claimed; prevents same-batch double score. */
     hashClaimedAt: v.optional(v.number()),
     status: v.union(

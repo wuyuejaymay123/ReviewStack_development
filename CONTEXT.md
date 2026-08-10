@@ -1,6 +1,6 @@
 # ReviewStack
 
-ReviewStack is an AI-assisted resume review workspace for small US HR teams. AI scores resumes against a confirmed rubric with evidence; humans make the hiring call.
+ReviewStack is an AI-assisted resume review workspace for small HR teams and solo recruiters. AI scores resumes against a confirmed rubric with evidence; humans make the hiring call.
 
 ## Language
 
@@ -47,14 +47,22 @@ One attempt to score a Resume File against a specific Scoring Rubric Version and
 The durable output of a successful Analysis Run: dimension ratings, backend-computed total score, evidence quotes, unknowns, and uncertainty — never an auto-reject decision.
 _Avoid_: Verdict, recommendation, shortlist decision
 
+**Billable Provider Call**:
+A successful paid external call in an Analysis Run—currently paid OCR or a scoring-model completion that returns a response body. Used to decide Quota settlement when no Analysis Result is produced.
+_Avoid_: API hit, token usage, cloud cost (those are implementation/ops language)
+
 **Human Review**:
 The HR decision state on a resume within a job: Unreviewed, Needs further review, Advance, or Do not proceed.
 _Avoid_: AI decision, reject (as an automatic system action)
 
+**Must-have Signal**:
+A UI summary of evidence status on must-have Criteria for one Analysis Result—typically OK, needs human look, or high risk. Derived from existing must-have evidence language; not a new score and never an automatic reject. Used in the candidate list and the result overview.
+_Avoid_: Fail (for “not found”), shortlist, match verdict, auto-disqualify
+
 ### Commercial
 
 **Quota**:
-Consumable resume-analysis credits (trial, monthly entitlement, or purchased top-up). Only a successful Analysis Result settles a reserved credit.
+Consumable resume-analysis credits (trial, monthly entitlement, or purchased top-up). Reserved at Batch start; settled when an Analysis Result is produced **or** a Billable Provider Call succeeded in that Analysis Run; otherwise released.
 _Avoid_: Credits (unless UI copy), tokens
 
 **Subscription**:

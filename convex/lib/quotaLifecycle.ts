@@ -4,19 +4,9 @@
  * Model: reserve at batch start (balance already decremented).
  * Terminal must settle (keep charge) or release (refund) exactly once.
  *
- * Invariant: a complete successful Analysis Result always settles —
- * even if the batch was canceled while AI/OCR was in flight.
+ * Policy (ADR 0004): settle when Analysis Result is complete OR a billable
+ * provider call succeeded (paid OCR / scoring completion). Otherwise release.
  */
-
-export type ResumeProcessStatus =
-  | "uploaded"
-  | "parsing"
-  | "parsed"
-  | "scoring"
-  | "scored"
-  | "failed"
-  | "duplicate"
-  | "canceled";
 
 export type TerminalOutcome = "scored" | "failed" | "duplicate";
 
@@ -27,15 +17,17 @@ export function cancelShouldReleaseQuota(status: string): boolean {
 
 /**
  * Decide settle vs release for a resume terminal event.
- * Complete scored results always settle (user pays when analysis succeeds).
  */
 export function quotaActionForResumeTerminal(args: {
   outcome: TerminalOutcome;
   scoredComplete: boolean;
   resumeAlreadyFinalized: boolean;
+  /** Paid OCR and/or scoring model returned successfully in this run. */
+  billableProviderSucceeded: boolean;
 }): "settle" | "release" | "noop" {
   if (args.resumeAlreadyFinalized) return "noop";
   if (args.outcome === "scored" && args.scoredComplete) return "settle";
+  if (args.billableProviderSucceeded) return "settle";
   return "release";
 }
 
